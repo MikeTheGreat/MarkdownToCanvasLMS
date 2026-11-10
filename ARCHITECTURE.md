@@ -1452,10 +1452,15 @@ check, which is correct — only typed input carries the intent.
    (`^[A-Za-z][A-Za-z0-9+.-]*:`), `#`-only and `/`-rooted links, empty URLs and
    anything containing `$`, and keeps a `#fragment`/`?query` suffix out of path
    resolution. It does rewrite links inside fenced code blocks (see BUGS.md).
+   The frontmatter key `annotatable_attachment` holds a repo-relative path,
+   not a link, so `_rewrite_frontmatter_paths()` updates it separately (the
+   value only, inside the frontmatter block; quotes and a trailing comment
+   are kept).
 4. **`course_settings/module_order.toml`** — updates filenames in the `order`
    array when a module file is renamed.
 5. **`course_settings/course_settings.toml`** — updates the `dashboard_image`
-   and `front_page` fields when the file they point to is moved, and rewrites
+   and `front_page` fields when the file they point to is moved (the line may
+   use either TOML string form and may end with a comment, which is kept), and rewrites
    `pinned_resources` entries covering the moved path (a stale pin would
    silently unpin the resource, letting the next update re-upload the exact
    thing the pin protects). File pins follow `path_map` (including quiz/qbank

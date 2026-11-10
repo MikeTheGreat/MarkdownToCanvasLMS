@@ -1378,7 +1378,7 @@ Writing DEST with a trailing `/` says "this must be an existing directory" —
   source is git-tracked; falls back to a plain filesystem move otherwise,
   e.g. for files not yet `git add`ed)
 * Every manifest in the repo root (`.manifest-*.toml`) — manifest keys and `canvas_item_ids` in module entries; `mv` has no `--config`, and a rename applies to every course the repo drives
-* All Markdown files — relative links and snippet references
+* All Markdown files — relative links, snippet references, and the `annotatable_attachment` path in an assignment's frontmatter
 * `module_order.toml` — if a module file is renamed
 * `course_settings.toml` — `dashboard_image` and `front_page`, if the file they point to is renamed
 

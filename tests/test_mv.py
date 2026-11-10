@@ -1516,3 +1516,44 @@ class TestCourseSettingsLineForms:
         assert expected_line in text.splitlines()
         assert 'title = "T"' in text
 
+
+
+class TestAnnotatableAttachment:
+    """The frontmatter annotatable_attachment path (repo-relative) follows a move."""
+
+    def test_moved_asset_updates_annotatable_attachment(self, tmp_path: Path) -> None:
+        repo = _make_repo(tmp_path, {
+            "assets/forms/sheet.pdf": "pdf",
+            "assignments/a.md": (
+                "---\ntitle: A\nsubmission_types: [student_annotation]\n"
+                "annotatable_attachment: assets/forms/sheet.pdf\n---\n\n"
+                "annotatable_attachment: assets/forms/sheet.pdf (body text)\n"
+            ),
+            "assignments/b.md": (
+                '---\ntitle: B\nannotatable_attachment: "assets/forms/sheet.pdf"  # the form\n---\nBody\n'
+            ),
+        })
+        run_mv(repo / "assets/forms/sheet.pdf", repo / "assets/forms/worksheet.pdf")
+        a = (repo / "assignments/a.md").read_text()
+        assert "\nannotatable_attachment: assets/forms/worksheet.pdf\n---\n" in a
+        # Only the frontmatter key is a path; the same words in the body are prose.
+        assert "annotatable_attachment: assets/forms/sheet.pdf (body text)" in a
+        b = (repo / "assignments/b.md").read_text()
+        assert 'annotatable_attachment: "assets/forms/worksheet.pdf"  # the form\n' in b
+
+    def test_moved_folder_updates_annotatable_attachment(self, tmp_path: Path) -> None:
+        repo = _make_repo(tmp_path, {
+            "assets/forms/sheet.pdf": "pdf",
+            "assignments/a.md": "---\ntitle: A\nannotatable_attachment: assets/forms/sheet.pdf\n---\nBody\n",
+        })
+        run_mv(repo / "assets/forms", repo / "assets/handouts")
+        a = (repo / "assignments/a.md").read_text()
+        assert "annotatable_attachment: assets/handouts/sheet.pdf\n" in a
+
+    def test_unrelated_move_leaves_file_alone(self, tmp_path: Path) -> None:
+        text = "---\ntitle: A\nannotatable_attachment: assets/forms/sheet.pdf\n---\nBody\n"
+        repo = _make_repo(tmp_path, {
+            "assets/forms/sheet.pdf": "pdf", "assets/x.png": "png", "assignments/a.md": text,
+        })
+        run_mv(repo / "assets/x.png", repo / "assets/y.png")
+        assert (repo / "assignments/a.md").read_text() == text

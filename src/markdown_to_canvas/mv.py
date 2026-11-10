@@ -455,6 +455,36 @@ def _after_link_keeper(
     return url_map
 
 
+# Frontmatter keys whose value is a repo-relative path (not a Markdown link,
+# so transform_links does not see it).
+_FRONTMATTER_PATH_RE = re.compile(
+    r"""^(?P<key>annotatable_attachment:[ \t]*)(?P<q>["']?)(?P<path>[^"'\n#]*?)(?P=q)"""
+    r"(?P<rest>[ \t]*(?:#[^\n]*)?)$",
+    re.MULTILINE,
+)
+
+
+def _rewrite_frontmatter_paths(content: str, path_map: dict[str, str]) -> str:
+    """Update a moved file's path in the frontmatter keys that hold one.
+
+    Only the frontmatter block is touched, and only the value: quotes and a
+    trailing comment stay as written.
+    """
+    if not content.startswith("---\n"):
+        return content
+    end = content.find("\n---\n", 4)
+    if end < 0:
+        return content
+
+    def _replace(m: re.Match) -> str:
+        new_path = path_map.get(m.group("path").strip())
+        if new_path is None:
+            return m.group(0)
+        return f"{m.group('key')}{m.group('q')}{new_path}{m.group('q')}{m.group('rest')}"
+
+    return _FRONTMATTER_PATH_RE.sub(_replace, content[: end + 1]) + content[end + 1 :]
+
+
 def compute_file_updates(
     repo_root: Path,
     path_map: dict[str, str],
@@ -498,6 +528,7 @@ def compute_file_updates(
             continue
 
         new_content = transform_links(content, old_dir, new_dir, path_map, url_map=url_map)
+        new_content = _rewrite_frontmatter_paths(new_content, path_map)
         if new_content != content:
             updates[new_path] = (content, new_content)
 
