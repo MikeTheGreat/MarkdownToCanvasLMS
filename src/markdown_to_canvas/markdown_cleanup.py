@@ -1178,7 +1178,10 @@ def _space_run_end(text: str, idx: int) -> int:
     return idx
 
 
-def _fix_emphasis_paragraph(para: str) -> str:
+def _star_runs(para: str) -> list[re.Match] | None:
+    """The runs of ``*`` in a paragraph that can be emphasis markers (those
+    outside the protected spans). None for a paragraph that is too ambiguous
+    to pair up: ``***`` mixes bold and italic, and ``\\*`` is a literal star."""
     protected = [False] * len(para)
     for rx in _EMPH_PROTECT_RES:
         for m in rx.finditer(para):
@@ -1186,7 +1189,14 @@ def _fix_emphasis_paragraph(para: str) -> str:
                 protected[k] = True
     runs = [m for m in _STAR_RUN_RE.finditer(para) if not protected[m.start()]]
     if any(len(m.group(0)) > 2 for m in runs) or "\\*" in para:
-        return para  # *** mixes bold and italic, \* is a literal star: too ambiguous
+        return None
+    return runs
+
+
+def _fix_emphasis_paragraph(para: str) -> str:
+    runs = _star_runs(para)
+    if runs is None:
+        return para
     edits: list[tuple[int, int, str]] = []
     for width in (2, 1):
         is_open = False
@@ -1287,13 +1297,8 @@ def _emphasis_pairs(para: str) -> list[tuple[int, int, int, int]]:
     not, or that holds ``***`` or ``\\*``. An opener has no whitespace after
     it, a closer none before it; a run with whitespace on both sides is not
     emphasis."""
-    protected = [False] * len(para)
-    for rx in _EMPH_PROTECT_RES:
-        for m in rx.finditer(para):
-            for k in range(m.start(), m.end()):
-                protected[k] = True
-    runs = [m for m in _STAR_RUN_RE.finditer(para) if not protected[m.start()]]
-    if any(len(m.group(0)) > 2 for m in runs) or "\\*" in para:
+    runs = _star_runs(para)
+    if runs is None:
         return []
     pairs: list[tuple[int, int, int, int]] = []
     for width in (2, 1):
