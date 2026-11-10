@@ -1012,3 +1012,56 @@ def test_stage_checkpointed_discussion(tmp_path):
     assert errors == []
     assert "checkpoints" not in text and "replies_required" not in text
     assert "Replies are due Tuesday, November 3 by 11:59 PM." in text
+
+
+# ---------------------------------------------------------------------------
+# Snippets in module files
+# ---------------------------------------------------------------------------
+
+def _module_snippet_repo(tmp_path):
+    repo = _dated_repo(tmp_path, "Body")
+    (repo / "snippets" / "inline").mkdir(parents=True)
+    (repo / "snippets" / "inline" / "CANVAS_COURSE_REFERENCE.md").write_text(
+        "https://canvas.example.edu/courses/\n"
+    )
+    (repo / "snippets" / "week-heading.md").write_text(
+        '## Week of [x]{.replace_date_with item="HW" format="%b %-d"}\n'
+    )
+    (repo / "modules").mkdir()
+    (repo / "modules" / "week-1.md").write_text(
+        "---\ntitle: Week 1\npublished: true\n---\n"
+        "[heading](../snippets/week-heading.md)\n\n"
+        "- [Syllabus]($../snippets/inline/CANVAS_COURSE_REFERENCE.md$/assignments/syllabus)\n"
+        "- [HW](../assignments/hw.md)\n"
+    )
+    return repo
+
+
+def test_stage_expands_inline_snippet_in_module_item_url(tmp_path, capsys):
+    """A module item whose URL comes from an inline snippet is an external
+    link, as in `update`, not a missing local file."""
+    from markdown_to_canvas.config import Config
+
+    repo = _module_snippet_repo(tmp_path)
+    config = Config(
+        base_url="https://canvas.example.edu", course_id=42, api_token="",
+        config_path=repo / "course_settings" / "canvas.toml",
+    )
+    staging = tmp_path / "staging"
+    info = publish.stage(repo, staging, config)
+    out = capsys.readouterr().out
+    assert "content not found" not in out
+    assert info["errors"] == []
+    text = (staging / "docs" / publish.staged_path("modules/week-1.md")).read_text()
+    assert 'href="https://canvas.example.edu/courses/42/assignments/syllabus"' in text
+    assert "$" not in text
+
+
+def test_stage_expands_date_placeholder_from_snippet_in_module(tmp_path):
+    repo = _module_snippet_repo(tmp_path)
+    staging = tmp_path / "staging"
+    info = publish.stage(repo, staging)
+    assert info["errors"] == []
+    text = (staging / "docs" / publish.staged_path("modules/week-1.md")).read_text()
+    assert "## Week of Oct 27\n" in text
+    assert "replace_date_with" not in text

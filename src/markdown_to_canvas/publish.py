@@ -423,6 +423,12 @@ def collect_reachable(
             if filtered is not None:
                 body = filtered
 
+        # Follow links inside included snippets too; expansion rebases them
+        # onto this file. A module item's URL can also be built from an inline
+        # snippet. Errors are reported when the file is staged.
+        with contextlib.redirect_stdout(io.StringIO()):
+            body = preprocess_snippets(body, src, repo / "snippets", flags=flags)
+
         if repo_rel.startswith("modules/"):
             for item in parse_module_body(body, src, repo):
                 if not _item_published(item, repo, flags):
@@ -430,10 +436,6 @@ def collect_reachable(
                 if item["type"] == "content" and item["local_path"] not in visited:
                     queue.append(item["local_path"])
         else:
-            # Follow links inside included snippets too; expansion rebases them
-            # onto this file. Errors are reported when the file is staged.
-            with contextlib.redirect_stdout(io.StringIO()):
-                body = preprocess_snippets(body, src, repo / "snippets", flags=flags)
             for ref in extract_local_refs(body, src, repo):
                 if ref not in visited:
                     queue.append(ref)
@@ -606,13 +608,17 @@ def render_module_overview(
     flags: dict[str, bool] | None = None,
     errors: list[str] | None = None,
     dates: date_placeholders.DatePlaceholderContext | None = None,
+    course_id: int | None = None,
 ) -> str | None:
     """Render a module .md file as a clickable overview/index page.
 
     Returns None on a conditional-directive error (reported via ``errors``);
-    the caller must skip the file. When ``dates`` is given, date placeholders
-    are replaced (unescaped, as ``update`` does for module item titles); an
-    unresolved one is reported via ``errors``.
+    the caller must skip the file. Snippets are expanded before the items are
+    parsed, as ``update`` does, so an item URL or heading can come from a
+    snippet (``course_id`` is appended to the course-reference snippet's URL).
+    When ``dates`` is given, date placeholders are replaced (unescaped, as
+    ``update`` does for module item titles); an unresolved one is reported via
+    ``errors``.
     """
     frontmatter, body = parse_frontmatter(module_md.read_text())
     title = frontmatter.get("title", module_md.stem)
@@ -621,6 +627,9 @@ def render_module_overview(
         body = apply_conditionals(body, flags, source_desc, errors)
         if body is None:
             return None
+    body = preprocess_snippets(
+        body, module_md, repo / "snippets", errors, flags=flags, course_id=course_id
+    )
     if dates is not None:
         body, _ = date_placeholders.expand(body, dates, source_desc, errors, escape=False)
     items = parse_module_body(body, module_md, repo)
@@ -817,7 +826,7 @@ def stage(
             shutil.copy2(src, dest)
         else:
             if repo_rel.startswith("modules/"):
-                staged = render_module_overview(src, repo, flags, errors, dates)
+                staged = render_module_overview(src, repo, flags, errors, dates, course_id)
             else:
                 staged = stage_content_markdown(src, repo, flags, errors, course_id, dates)
             if staged is None:
