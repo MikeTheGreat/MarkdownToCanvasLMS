@@ -481,9 +481,6 @@ def build_nav(repo: Path, flags: dict[str, bool] | None = None) -> list[Any]:
 # Content staging
 # ---------------------------------------------------------------------------
 
-_LEADING_H1_RE = re.compile(r"^\s*#\s+", re.MULTILINE)
-
-
 def _has_leading_h1(body: str) -> bool:
     for line in body.splitlines():
         if not line.strip():

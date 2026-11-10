@@ -90,10 +90,6 @@ def open_imscc(path: Path) -> tuple[Path, tempfile.TemporaryDirectory | None]:
 # Group 1: Temp manifest — parse imsmanifest.xml
 # ---------------------------------------------------------------------------
 
-# XML namespaces used in imsmanifest.xml
-_NS_IMS = "http://www.imsglobal.org/xsd/imsccv1p1/imscp_v1p1"
-
-
 def _slugify(text: str) -> str:
     """Convert a title to a filename-safe slug."""
     text = text.lower()
@@ -598,14 +594,6 @@ _UNRESOLVED_ANCHOR_RE = re.compile(
 _CANVAS_COURSE_ID_TOKEN_RE = re.compile(r'\$CANVAS_COURSE_ID\$')
 _CANVAS_COURSE_REFERENCE_TOKEN_RE = re.compile(r'\$CANVAS_COURSE_REFERENCE\$')
 
-# Map from module_meta content_type path fragment to canonical content dir
-_CONTENT_TYPE_TO_DIR: dict[str, str] = {
-    "assignments": "assignments",
-    "pages": "pages",
-    "discussion_topics": "discussions",
-    "discussions": "discussions",
-}
-
 
 def rewrite_imscc_links(
     html: str,
@@ -865,7 +853,6 @@ def _collapse_redundant_spans(markdown: str) -> str:
 
 
 _OPEN_DIV_RE = re.compile(r"<div(?:\s[^>]*)?>", re.IGNORECASE)
-_CLOSE_DIV_RE = re.compile(r"</div>", re.IGNORECASE)
 _DIV_TAG_RE = re.compile(r"</?div(?:\s[^>]*)?>", re.IGNORECASE)
 
 
@@ -1477,10 +1464,6 @@ def convert_announcement(ctx: ImportContext, entry: TempEntry) -> None:
 # ---------------------------------------------------------------------------
 # Group 6b: Quiz converter
 # ---------------------------------------------------------------------------
-
-_NS_CANVAS_QUIZ = "http://canvas.instructure.com/xsd/cccv1p0"
-_NS_QTI = "http://www.imsglobal.org/xsd/ims_qtiasiv1p2"
-
 
 def parse_quiz_meta(meta_path: Path) -> tuple[dict[str, Any], str]:
     """Extract frontmatter fields from assessment_meta.xml."""
