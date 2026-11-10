@@ -1254,9 +1254,7 @@ def _leave_stale_for_deferred_links(
     file whose upload never recorded an entry is already stale."""
     if not deferred:
         return
-    entry = manifest.get(local_key)
-    if entry is not None and entry.pop("last_synced", None) is not None:
-        manifest_lib.flush(manifest_path, manifest)
+    _leave_stale(manifest, manifest_path, local_key)
     print(
         f"  {local_key} will be retried on the next update, once the linked "
         f"announcement is posted: {', '.join(deferred)}"
@@ -2729,12 +2727,16 @@ def _validate_annotatable_attachment(
 def _apply_rubric(
     ctx: SyncContext, entry: dict, frontmatter: dict, local_key: str,
     assignment_id: int | None = None,
-) -> None:
+) -> bool:
     """Handle rubric association or removal.
 
     ``assignment_id`` is the Canvas assignment the rubric goes on; it defaults
     to ``entry["canvas_id"]`` (an assignment's own id). Discussions pass their
     underlying assignment's id.
+
+    Returns False when the rubric could not be attached or removed (reported
+    via ``ctx.errors``); the caller then leaves the file stale so the next
+    update tries again.
     """
     course = ctx.course
     errors = ctx.errors
@@ -2752,6 +2754,7 @@ def _apply_rubric(
                     f"(known: {known}); skipping rubric association"
                 )
                 warn(msg, errors)
+                return False
             else:
                 rubric_canvas_id = resolved
         else:
@@ -2765,6 +2768,7 @@ def _apply_rubric(
             except Exception as exc:
                 msg = f"WARNING: {local_key}: rubric association failed: {exc}"
                 warn(msg, errors)
+                return False
     elif entry.get("rubric_settings") is not None:
         rubric_settings = entry["rubric_settings"]
         rubric_id = (
@@ -2781,15 +2785,28 @@ def _apply_rubric(
         except Exception as exc:
             msg = f"WARNING: {local_key}: rubric removal failed: {exc}"
             warn(msg, errors)
+            return False
+    return True
+
+
+def _leave_stale(manifest, manifest_path, local_key: str) -> None:
+    """Drop ``last_synced`` from an entry whose upload was not completed.
+
+    The entry keeps its canvas_id, so the next run updates the same Canvas
+    item, but needs_sync() sees it as stale and retries it."""
+    entry = manifest.get(local_key)
+    if entry is not None and entry.pop("last_synced", None) is not None:
+        manifest_lib.flush(manifest_path, manifest)
 
 
 def _apply_discussion_rubric(
     ctx: SyncContext, entry: dict, frontmatter: dict, local_key: str
-) -> None:
+) -> bool:
     """Attach or remove a discussion's rubric via its underlying assignment.
 
     Only a graded discussion has an assignment, so a ``rubric:`` key on an
     ungraded one cannot be honored and is reported instead of dropped.
+    Returns False when _apply_rubric does (see there).
     """
     assignment_id = entry.get("assignment_id")
     if assignment_id is None:
@@ -2801,8 +2818,8 @@ def _apply_discussion_rubric(
                 f"can have a rubric. Add points_possible to make it graded",
                 ctx.errors,
             )
-        return
-    _apply_rubric(ctx, entry, frontmatter, local_key, assignment_id=assignment_id)
+        return True
+    return _apply_rubric(ctx, entry, frontmatter, local_key, assignment_id=assignment_id)
 
 
 def _upload_page(
@@ -2999,7 +3016,8 @@ def _upload_assignment(
         manifest, manifest_path, local_key, entry["canvas_id"], "assignment",
         extra=extra_record or None, mark_synced=not unpublish_refused,
     )
-    _apply_rubric(ctx, entry, frontmatter, local_key)
+    if not _apply_rubric(ctx, entry, frontmatter, local_key):
+        _leave_stale(manifest, manifest_path, local_key)
     if synced_keys is not None:
         synced_keys.add(local_key)
 
@@ -3148,7 +3166,8 @@ def _upload_discussion(
         extra=extra_record or None,
         mark_synced=not unpublish_refused and not checkpoints_failed,
     )
-    _apply_discussion_rubric(ctx, entry, frontmatter, local_key)
+    if not _apply_discussion_rubric(ctx, entry, frontmatter, local_key):
+        _leave_stale(manifest, manifest_path, local_key)
     if synced_keys is not None:
         synced_keys.add(local_key)
 

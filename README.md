@@ -2719,7 +2719,9 @@ peer reviews** are all settable from the frontmatter above. A few caveats:
   created (or updated) on each assignment sync. Graded discussions accept the
   same two keys (see [Discussion](#discussion-discussions)). `use_for_grading` defaults to
   `true`; set it to `false` for advisory-only (feedback without grade impact)
-  rubrics.
+  rubrics. If the rubric cannot be attached (for example the title is not in
+  `rubrics.toml` yet), `update` reports it and uploads the file again on every
+  run until the rubric attaches.
 * **Group set/group category:** `group_category_id` names a group set/group
   category listed in `group_categories` in `course_settings.toml`; `update`
   creates it on Canvas if the course lacks it and sends the course's own ID. A

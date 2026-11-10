@@ -6737,3 +6737,80 @@ def test_deleted_module_recreated_when_name_is_free(mock_course, mocker, tmp_pat
     run_sync(_config(), root)
 
     mock_course.create_module.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# A rubric that could not be attached leaves the file stale, so the next
+# update tries again (and reports the problem again)
+# ---------------------------------------------------------------------------
+
+
+def _final_manifest(flush_mock) -> dict:
+    return flush_mock.call_args[0][1]
+
+
+def test_unknown_rubric_leaves_assignment_stale(mock_course, course_root, mocker) -> None:
+    """`rubric:` names a rubric Canvas does not have (yet). Once rubrics.toml
+    defines it, the unchanged assignment must still get it, so the entry must
+    not be marked synced."""
+    flush = mocker.patch("markdown_to_canvas.manifest.flush")
+    _setup_first_sync_mocks(mock_course)
+    mock_course.get_rubrics.return_value = []
+    (course_root / "assignments" / "week1.md").write_text(
+        '---\ntitle: "Week 1"\nrubric: "Nonexistent"\npublished: true\n---\n\n## Work\n'
+    )
+    make_current(course_root)
+
+    assert run_sync(_config(), course_root) is True
+
+    entry = _final_manifest(flush)["assignments/week1.md"]
+    assert entry["canvas_type"] == "assignment"
+    assert "canvas_id" in entry  # the next run updates it, not a duplicate
+    assert "last_synced" not in entry
+
+
+def test_failed_rubric_association_leaves_assignment_stale(
+    mock_course, course_root, mocker
+) -> None:
+    flush = mocker.patch("markdown_to_canvas.manifest.flush")
+    _setup_first_sync_mocks(mock_course)
+    mock_course.get_rubrics.return_value = [_mock_rubric(42, "Essay Rubric")]
+    mock_course.create_rubric_association.side_effect = RuntimeError("boom")
+    (course_root / "assignments" / "week1.md").write_text(
+        '---\ntitle: "Week 1"\nrubric: "Essay Rubric"\npublished: true\n---\n\n## Work\n'
+    )
+    make_current(course_root)
+
+    assert run_sync(_config(), course_root) is True
+
+    assert "last_synced" not in _final_manifest(flush)["assignments/week1.md"]
+
+
+def test_attached_rubric_marks_assignment_synced(mock_course, course_root, mocker) -> None:
+    flush = mocker.patch("markdown_to_canvas.manifest.flush")
+    _setup_first_sync_mocks(mock_course)
+    mock_course.get_rubrics.return_value = [_mock_rubric(42, "Essay Rubric")]
+    (course_root / "assignments" / "week1.md").write_text(
+        '---\ntitle: "Week 1"\nrubric: "Essay Rubric"\npublished: true\n---\n\n## Work\n'
+    )
+    make_current(course_root)
+    run_sync(_config(), course_root)
+    assert "last_synced" in _final_manifest(flush)["assignments/week1.md"]
+
+
+def test_failed_rubric_association_leaves_discussion_stale(
+    mock_course, course_root, mocker
+) -> None:
+    flush = mocker.patch("markdown_to_canvas.manifest.flush")
+    _setup_first_sync_mocks(mock_course)
+    mock_course.create_discussion_topic.return_value = _mock_graded_discussion(55555, 44444)
+    mock_course.get_rubrics.return_value = [_mock_rubric(42, "Essay Rubric")]
+    mock_course.create_rubric_association.side_effect = RuntimeError("boom")
+    (course_root / "discussions" / "week1-intro.md").write_text(_DISCUSSION_WITH_RUBRIC)
+    make_current(course_root)
+
+    assert run_sync(_config(), course_root) is True
+
+    entry = _final_manifest(flush)["discussions/week1-intro.md"]
+    assert entry["canvas_id"] == 55555
+    assert "last_synced" not in entry
