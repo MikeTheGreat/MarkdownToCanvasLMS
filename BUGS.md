@@ -32,15 +32,27 @@ was stored as `2026-11-13T07:59:00Z`, that is, read as Pacific time, not UTC.
 So an imported, offset-less checkpoint date is uploaded 7-8 hours later than
 the original (07:59 Pacific the next day instead of 23:59).
 
-Not yet measured: whether REST `due_at`/`unlock_at`/`lock_at` (assignments,
-plain discussions, quizzes) read offset-less dates the same way. If they do,
-every date `import` writes is affected, not only checkpoint dates.
+Measured on 2026-11-10 in sandbox course 2758791 (course time zone
+`America/Los_Angeles`): REST reads offset-less dates the same way. An
+assignment created with `due_at=2026-11-12T23:59:00`,
+`unlock_at=2026-11-10T07:59:59` and `lock_at=2026-11-13T07:59:59` was stored
+as `2026-11-13T07:59:00Z`, `2026-11-10T15:59:59Z` and `2026-11-13T15:59:59Z`.
+A quiz (`due_at`, `lock_at`) and a graded discussion (`assignment[due_at]`,
+`lock_at`, `delayed_post_at`) gave the same 8-hour shift. So every date that
+`import` writes is affected, not only checkpoint dates: assignments,
+discussions, quizzes, module `unlock_at`, announcement `delayed_post_at`,
+`peer_reviews_assign_at`, and the course `start_at`/`conclude_at`.
+
+Not fixed in the 2026-11-10 review because the fix needs a decision: `Z` keeps
+the instant with the smallest change, but date placeholders print the wall
+time as written (`date_placeholders` does not convert zones), so a `Z` date
+still prints as 07:59 the next day. Converting to the course time zone fixes
+both, but needs a mapping from the Rails zone names in `course_settings.xml`.
 
 Likely fix: in `import`, treat an offset-less exported date as UTC and write it
 with an explicit offset (either `Z`, or converted to the course's
 `default_time_zone` from `course_settings.xml` with that zone's offset), and add
-a migration note for repos imported before the fix. First measure the REST case
-to confirm the scope.
+a migration note for repos imported before the fix.
 
 ## `publish` with a group key writes every course to the same directory
 
