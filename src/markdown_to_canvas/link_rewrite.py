@@ -180,6 +180,11 @@ _UNSTUBBABLE_TYPES = frozenset({"announcement"})
 _DEFERRED: dict[str, Any] = {}
 
 
+class StubRefused(Exception):
+    """Raised by a stub_creator that must not create a placeholder for a link
+    target. The message says why; rewrite_links() reports it as an error."""
+
+
 def rewrite_links(
     html: str,
     source_file: Path,
@@ -208,7 +213,8 @@ def rewrite_links(
     whether or not the file is already on Canvas: nothing is stub-created, and
     the error lands in ``errors`` so the caller skips the upload and leaves the
     source file stale. The error repeats on every update until the link is
-    removed or the target is no longer ignored.
+    removed or the target is no longer ignored. A ``stub_creator`` that raises
+    StubRefused is handled the same way, with the exception's message.
     """
 
     def _resolve_entry(attr_value: str) -> tuple[str | None, dict[str, Any] | None]:
@@ -247,7 +253,19 @@ def rewrite_links(
                 if deferred is not None and local_key not in deferred:
                     deferred.append(local_key)
                 return local_key, _DEFERRED
-            entry = stub_creator(local_key, canvas_type)
+            try:
+                entry = stub_creator(local_key, canvas_type)
+            except StubRefused as exc:
+                src = _source_desc(source_file, course_root)
+                msg = (
+                    f"{src}: links to {local_key}, which cannot be given a "
+                    f"placeholder on Canvas: {exc} ({src} will not be uploaded "
+                    "until this is resolved)"
+                )
+                print(f"  ERROR: {msg}")
+                if errors is not None:
+                    errors.append(f"  {msg}")
+                return local_key, None
             manifest[local_key] = entry
         return local_key, manifest[local_key]
 

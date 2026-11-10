@@ -1622,8 +1622,24 @@ def finalize_quiz_publish_state(quiz, published: bool) -> bool:
     return was_published and published
 
 
+class ModuleNameTaken(Exception):
+    """A module would be created beside Canvas module(s) with the same name.
+
+    ``ids`` are the Canvas ids of the module(s) that already have the name.
+    """
+
+    def __init__(self, ids: list[int]) -> None:
+        super().__init__(f"Canvas already has a module with that name (id {ids})")
+        self.ids = ids
+
+
 def create_or_update_module(course, canvas_id: int | None, title: str, **kwargs):
     """Return the canvasapi Module object (created or updated).
+
+    When ``canvas_id`` names a module that was deleted on Canvas, the module is
+    re-created, unless Canvas has another module named ``title``: that raises
+    ModuleNameTaken, because a second module with the same name is a duplicate
+    and which one to keep is the user's decision.
 
     A ``published`` change applies to the module only. Without
     ``skip_content_tags`` Canvas cascades it to every item in the module and
@@ -1638,6 +1654,9 @@ def create_or_update_module(course, canvas_id: int | None, title: str, **kwargs)
         try:
             module = course.get_module(canvas_id)
         except ResourceDoesNotExist:
+            same_name = find_module_ids_named(course, title)
+            if same_name:
+                raise ModuleNameTaken(same_name) from None
             print(f"  Canvas module {canvas_id} was deleted; re-creating")
         else:
             return module.edit(module={"name": title, **kwargs})

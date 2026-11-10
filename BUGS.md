@@ -17,20 +17,6 @@ Likely fix: in `mv.compute_file_updates`, call `transform_links` through
 `convert.apply_outside_fences`, as `convert.preprocess_snippets` does, and add
 a test that a moved file's fenced example link is unchanged.
 
-## A stub-created module can duplicate an existing Canvas module
-
-`update` refuses to create a module when Canvas already has one with the same
-name and the manifest doesn't link it (`_sync_module`, the same-name guard).
-Two other creation paths skip that check: `canvas_api.create_stub` makes a
-module stub when a page or assignment links to a module file that hasn't been
-synced yet, and `create_or_update_module` re-creates a module whose manifest id
-was deleted on Canvas. Either can leave two modules with the same name.
-
-Found by reading the code on 2026-09-26 while adding the same-name guard; not
-reproduced. The stub path also titles the stub from the filename, not the
-module's frontmatter `title`, so a name check there would need to read the
-module file's frontmatter first.
-
 ## Imported dates have no UTC offset, so Canvas may read them in the wrong time zone
 
 Canvas's IMSCC export writes dates in UTC without an offset: in

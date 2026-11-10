@@ -39,7 +39,7 @@ from .convert import (
 )
 from .hashing import canonical_hash as _section_hash
 from .ignore import IgnoreMatcher, load_ignore_matcher
-from .link_rewrite import extract_local_refs, infer_canvas_type, rewrite_links
+from .link_rewrite import StubRefused, extract_local_refs, infer_canvas_type, rewrite_links
 from .links import LINK_TEXT
 from .orphans import ResourceKey, extract_canvas_refs
 from . import checkpoints as checkpoints_lib
@@ -1156,6 +1156,32 @@ def _question_files_referenced_snippets(questions_dir: Path, snippets_dir: Path)
     return found
 
 
+def _module_file_title(module_md: Path, default: str) -> str:
+    """The frontmatter ``title`` of a module file; ``default`` when the file
+    has none or cannot be parsed (its own sync reports a parse error)."""
+    try:
+        frontmatter, _ = parse_frontmatter(module_md.read_text())
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return default
+    title = frontmatter.get("title")
+    return title if isinstance(title, str) and title.strip() else default
+
+
+def _module_name_taken_reason(local_key: str, title: str, same_name: list[int]) -> str:
+    """Why a module is not created for ``local_key``, and how to fix it."""
+    ids = ", ".join(str(i) for i in same_name)
+    which = "that module" if len(same_name) == 1 else "one of those modules"
+    return (
+        f"Canvas already has a module named "
+        f"'{title}' (id {ids}) that the manifest does not link to this file. "
+        "Rename the local or the Canvas module, or pair the file with "
+        f"{which}: markdown-to-canvas fix-manifest --force-pair "
+        f"{local_key}={same_name[0]} --apply (add the --config you used "
+        "for this run; --pair-canvas-with-local instead pairs every "
+        "unlinked file whose title matches exactly one Canvas item)"
+    )
+
+
 def _make_stub_creator(course, manifest, manifest_path, note: str, repo_root: Path, api=capi):
     """Build a stub-creator closure for rewrite_links.
 
@@ -1181,6 +1207,17 @@ def _make_stub_creator(course, manifest, manifest_path, note: str, repo_root: Pa
             )
         else:
             title = Path(ref_local_path).stem.replace("-", " ").replace("_", " ").title()
+            if ref_canvas_type == "module":
+                # A module is matched to Canvas by name, so the stub gets the
+                # module file's real title, and it must not be created beside
+                # an unlinked Canvas module that already has that title (the
+                # same guard as _sync_module).
+                title = _module_file_title(repo_root / ref_local_path, title)
+                same_name = api.find_module_ids_named(course, title)
+                if same_name:
+                    raise StubRefused(
+                        _module_name_taken_reason(ref_local_path, title, same_name)
+                    )
             print(f"  Stub-creating: {ref_local_path} ({note})")
             entry = api.create_stub(course, ref_canvas_type, title)
         extra = {
@@ -3642,16 +3679,9 @@ def _sync_module(
         # copies; which one this file should own is the user's decision.
         same_name = ctx.api.find_module_ids_named(course, title)
         if same_name:
-            ids = ", ".join(str(i) for i in same_name)
-            which = "that module" if len(same_name) == 1 else "one of those modules"
             msg = (
-                f"module {local_key} not synced: Canvas already has a module named "
-                f"'{title}' (id {ids}) that the manifest does not link to this file. "
-                "Rename the local or the Canvas module, or pair the file with "
-                f"{which}: markdown-to-canvas fix-manifest --force-pair "
-                f"{local_key}={same_name[0]} --apply (add the --config you used "
-                "for this run; --pair-canvas-with-local instead pairs every "
-                "unlinked file whose title matches exactly one Canvas item)"
+                f"module {local_key} not synced: "
+                + _module_name_taken_reason(local_key, title, same_name)
             )
             print(f"  ERROR: {msg}")
             errors.append(msg)
@@ -3664,9 +3694,22 @@ def _sync_module(
     if position is not None:
         module_kwargs["position"] = position
 
-    module = ctx.api.create_or_update_module(
-        course, existing["canvas_id"] if existing else None, title, **module_kwargs
-    )
+    try:
+        module = ctx.api.create_or_update_module(
+            course, existing["canvas_id"] if existing else None, title, **module_kwargs
+        )
+    except capi.ModuleNameTaken as exc:
+        # The module the manifest links was deleted on Canvas, and re-creating
+        # it would duplicate another module that has its name.
+        msg = (
+            f"module {local_key} not synced: Canvas module "
+            f"{existing['canvas_id'] if existing else '?'} (the one the manifest "
+            "links to this file) no longer exists, and "
+            + _module_name_taken_reason(local_key, title, exc.ids)
+        )
+        print(f"  ERROR: {msg}")
+        errors.append(msg)
+        return False
     ctx.api.clear_module_items(module)
 
     had_warnings = False

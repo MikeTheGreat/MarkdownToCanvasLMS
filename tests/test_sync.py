@@ -6642,3 +6642,98 @@ def test_module_edit_without_published_sends_no_skip_content_tags() -> None:
     _capi.create_or_update_module(course, 42, "Mod", position=3)
 
     existing.edit.assert_called_once_with(module={"name": "Mod", "position": 3})
+
+
+# ---------------------------------------------------------------------------
+# Module creation paths other than _sync_module's own must not duplicate a
+# same-named Canvas module
+# ---------------------------------------------------------------------------
+
+
+def _module_link_root(tmp_path: Path) -> Path:
+    root = tmp_path / "course"
+    (root / "modules").mkdir(parents=True)
+    (root / "modules" / "lecture-01.md").write_text("---\ntitle: Lecture One\n---\n")
+    (root / "pages").mkdir()
+    (root / "pages" / "a.md").write_text(
+        "---\ntitle: A\n---\n\nSee [the module](../modules/lecture-01.md).\n"
+    )
+    make_current(root)
+    return root
+
+
+def test_module_stub_not_created_when_canvas_has_same_named_module(
+    mock_course, mocker, tmp_path, capsys
+) -> None:
+    """A page that links to an unsynced module file must not stub-create a
+    module when Canvas already has an unlinked module with that title."""
+    mocker.patch("markdown_to_canvas.manifest.flush")
+    root = _module_link_root(tmp_path)
+    mock_course.get_modules.return_value = [SimpleNamespace(id=500, name="Lecture One")]
+
+    had_errors = run_sync(_config(), root)
+
+    assert had_errors is True
+    mock_course.create_module.assert_not_called()
+    # The page is not uploaded with a missing link; it is retried next run.
+    mock_course.create_page.assert_not_called()
+    out = capsys.readouterr().out
+    assert "fix-manifest --force-pair modules/lecture-01.md=500 --apply" in out
+
+
+def test_module_stub_uses_the_module_files_title(mock_course, mocker, tmp_path) -> None:
+    mocker.patch("markdown_to_canvas.manifest.flush")
+    root = _module_link_root(tmp_path)
+    mock_course.get_modules.return_value = []
+    module = _mock_module(8080)
+    mock_course.create_module.return_value = module
+    mock_course.get_module.return_value = module
+    mock_course.create_page.return_value = _mock_page(1, "a")
+
+    run_sync(_config(), root)
+
+    mock_course.create_module.assert_called_once_with(module={"name": "Lecture One"})
+
+
+def test_deleted_module_not_recreated_when_canvas_has_same_named_module(
+    mock_course, mocker, tmp_path, capsys
+) -> None:
+    """A module whose manifest id is gone from Canvas must not be re-created
+    beside an unlinked Canvas module with the same name."""
+    mocker.patch("markdown_to_canvas.manifest.flush")
+    root = tmp_path / "course"
+    (root / "modules").mkdir(parents=True)
+    (root / "modules" / "lecture-01.md").write_text("---\ntitle: Lecture One\n---\n")
+    make_current(root)
+    (root / ".manifest-canvas.toml").write_text(
+        '["modules/lecture-01.md"]\ncanvas_id = 66666\ncanvas_type = "module"\n'
+        f"\n[_repo_format]\nformat_version = {FORMAT_VERSION}\n"
+    )
+    mock_course.get_module.side_effect = ResourceDoesNotExist("Not Found")
+    mock_course.get_modules.return_value = [SimpleNamespace(id=500, name="lecture one")]
+
+    had_errors = run_sync(_config(), root)
+
+    assert had_errors is True
+    mock_course.create_module.assert_not_called()
+    out = capsys.readouterr().out
+    assert "fix-manifest --force-pair modules/lecture-01.md=500 --apply" in out
+
+
+def test_deleted_module_recreated_when_name_is_free(mock_course, mocker, tmp_path) -> None:
+    mocker.patch("markdown_to_canvas.manifest.flush")
+    root = tmp_path / "course"
+    (root / "modules").mkdir(parents=True)
+    (root / "modules" / "lecture-01.md").write_text("---\ntitle: Lecture One\n---\n")
+    make_current(root)
+    (root / ".manifest-canvas.toml").write_text(
+        '["modules/lecture-01.md"]\ncanvas_id = 66666\ncanvas_type = "module"\n'
+        f"\n[_repo_format]\nformat_version = {FORMAT_VERSION}\n"
+    )
+    mock_course.get_module.side_effect = ResourceDoesNotExist("Not Found")
+    mock_course.get_modules.return_value = []
+    mock_course.create_module.return_value = _mock_module(8080)
+
+    run_sync(_config(), root)
+
+    mock_course.create_module.assert_called_once()
