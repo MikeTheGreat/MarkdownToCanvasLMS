@@ -7026,3 +7026,37 @@ def test_module_with_item_outside_repo_syncs_other_items_and_is_retried(
     assert "outside the course repo" in capsys.readouterr().out
     entry = _final_manifest(flush)["modules/m.md"]
     assert entry["canvas_id"] == 8080 and "last_synced" not in entry
+
+
+# ---------------------------------------------------------------------------
+# Frontmatter that is valid YAML but not a mapping
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("frontmatter", ["- a\n- b", "just some text"])
+@pytest.mark.parametrize(
+    "bad_file", ["pages/bad.md", "modules/bad.md", "quizzes/a-quiz/a-quiz.md"]
+)
+def test_non_mapping_frontmatter_is_reported_and_run_continues(
+    mock_course, mocker, tmp_path, capsys, frontmatter, bad_file
+) -> None:
+    mocker.patch("markdown_to_canvas.manifest.flush")
+    root = _quiz_course_root(tmp_path)
+    (root / bad_file).parent.mkdir(parents=True, exist_ok=True)
+    (root / bad_file).write_text(f"---\n{frontmatter}\n---\n\nBody\n")
+    (root / "pages").mkdir(exist_ok=True)
+    (root / "pages" / "good.md").write_text("---\ntitle: Good\n---\n\nBody\n")
+    mock_course.create_page.return_value = _mock_page(1, "good")
+    quiz = _mock_quiz(12345)
+    mock_course.create_quiz.return_value = quiz
+    mock_course.get_quiz.return_value = quiz
+    mock_course.get_modules.return_value = []
+    make_current(root)
+
+    had_errors = run_sync(_config(), root)
+
+    assert had_errors is True
+    out = capsys.readouterr().out
+    assert f"{bad_file}: malformed frontmatter" in out
+    assert "must be a YAML mapping" in out
+    mock_course.create_page.assert_called_once()  # pages/good.md

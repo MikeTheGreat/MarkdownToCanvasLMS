@@ -111,15 +111,30 @@ def warn(msg: str, errors: list[str] | None) -> None:
         errors.append(msg)
 
 
+class FrontmatterNotMapping(yaml.YAMLError):
+    """The frontmatter block is valid YAML but not a mapping (``key: value``
+    lines). A YAMLError, so callers report it like any malformed frontmatter."""
+
+
 def parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
-    """Return (frontmatter_dict, body_text). Body excludes the frontmatter block."""
+    """Return (frontmatter_dict, body_text). Body excludes the frontmatter block.
+
+    Raises yaml.YAMLError for a block that is not valid YAML, and its subclass
+    FrontmatterNotMapping for one that is a list or a plain string.
+    """
     if not text.startswith("---\n"):
         return {}, text
     try:
         end = text.index("\n---\n", 4)
     except ValueError:
         return {}, text
-    return yaml.safe_load(text[4:end]) or {}, text[end + 5 :]
+    frontmatter = yaml.safe_load(text[4:end]) or {}
+    if not isinstance(frontmatter, dict):
+        raise FrontmatterNotMapping(
+            f"frontmatter must be a YAML mapping (key: value lines), "
+            f"got a {type(frontmatter).__name__}"
+        )
+    return frontmatter, text[end + 5 :]
 
 
 #: How deep snippets may include snippets before expansion stops with an error.
