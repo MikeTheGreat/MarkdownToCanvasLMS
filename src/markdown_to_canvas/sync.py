@@ -1283,11 +1283,17 @@ def _parse_frontmatter_or_warn(
     try:
         return parse_frontmatter(md_file.read_text())
     except yaml.YAMLError as exc:
-        hint = ""
-        if "mapping values are not allowed here" in str(exc):
-            hint = " (hint: values containing colons must be quoted, e.g. title: \"Unit 01: Intro\")"
-        warn(f"WARNING: {local_key}: malformed frontmatter{hint}: {exc}", errors)
+        _warn_malformed_frontmatter(local_key, exc, errors)
         return None
+
+
+def _warn_malformed_frontmatter(
+    local_key: str, exc: yaml.YAMLError, errors: list[str] | None
+) -> None:
+    hint = ""
+    if "mapping values are not allowed here" in str(exc):
+        hint = " (hint: values containing colons must be quoted, e.g. title: \"Unit 01: Intro\")"
+    warn(f"WARNING: {local_key}: malformed frontmatter{hint}: {exc}", errors)
 
 
 _MODULE_LINK_RE = re.compile(rf"^(\s*)-\s+\[({LINK_TEXT}+)\]\(([^)]+)\)")
@@ -3878,10 +3884,15 @@ def _sync_quiz(ctx: SyncContext, quiz_folder: Path, quiz_md: Path) -> None:
 
     error_count_before_parse = len(errors) if errors is not None else 0
     dates_used: list[dict[str, str]] = []
-    frontmatter, desc_html, question_paths = parse_quiz_file(
-        quiz_md, snippets_dir, flags=ctx.flags, source_desc=local_key, errors=errors,
-        course_id=ctx.course_id, dates=ctx.date_context, dates_used=dates_used,
-    )
+    try:
+        frontmatter, desc_html, question_paths = parse_quiz_file(
+            quiz_md, snippets_dir, flags=ctx.flags, source_desc=local_key, errors=errors,
+            course_id=ctx.course_id, dates=ctx.date_context, dates_used=dates_used,
+        )
+    except yaml.YAMLError as exc:
+        _warn_malformed_frontmatter(local_key, exc, errors)
+        print(f"  Skipping upload due to errors: {local_key}")
+        return
     if errors is not None and len(errors) > error_count_before_parse:
         print(f"  Skipping upload due to errors: {local_key}")
         return
@@ -3951,15 +3962,21 @@ def _sync_quiz(ctx: SyncContext, quiz_folder: Path, quiz_md: Path) -> None:
             warn(f"ERROR: {local_key}: question file not found: {q_path}", errors)
             continue
         rel_path = q_path.relative_to(quiz_folder.resolve()).as_posix()
-        q_data = parse_question_file(
-            q_path, snippets_dir,
-            flags=ctx.flags,
-            source_desc=f"{local_key.rsplit('/', 1)[0]}/{rel_path}",
-            errors=errors,
-            course_id=ctx.course_id,
-            dates=question_dates,
-            dates_used=dates_used,
-        )
+        question_desc = f"{local_key.rsplit('/', 1)[0]}/{rel_path}"
+        try:
+            q_data = parse_question_file(
+                q_path, snippets_dir,
+                flags=ctx.flags,
+                source_desc=question_desc,
+                errors=errors,
+                course_id=ctx.course_id,
+                dates=question_dates,
+                dates_used=dates_used,
+            )
+        except yaml.YAMLError as exc:
+            # Reported; the error count below then skips the whole quiz.
+            _warn_malformed_frontmatter(question_desc, exc, errors)
+            continue
         # §7: rewrite links in question text
         if q_data.get("question_text"):
             q_data["question_text"] = rewrite_links(
@@ -4078,15 +4095,20 @@ def _sync_question_banks(ctx: SyncContext) -> None:
         questions: list[dict[str, Any]] = []
         if questions_dir.exists():
             for q_path in sorted(questions_dir.glob("*.md")):
-                q_data = parse_question_file(
-                    q_path, snippets_dir,
-                    flags=ctx.flags,
-                    source_desc=q_path.relative_to(repo_root).as_posix(),
-                    errors=ctx.errors,
-                    course_id=ctx.course_id,
-                    # Banks are only validated (never uploaded), so no record.
-                    dates=ctx.date_context,
-                )
+                question_desc = q_path.relative_to(repo_root).as_posix()
+                try:
+                    q_data = parse_question_file(
+                        q_path, snippets_dir,
+                        flags=ctx.flags,
+                        source_desc=question_desc,
+                        errors=ctx.errors,
+                        course_id=ctx.course_id,
+                        # Banks are only validated (never uploaded), so no record.
+                        dates=ctx.date_context,
+                    )
+                except yaml.YAMLError as exc:
+                    _warn_malformed_frontmatter(question_desc, exc, ctx.errors)
+                    continue
                 q_data["rel_path"] = q_path.relative_to(bank_folder).as_posix()
                 questions.append(q_data)
         if len(ctx.errors) > error_count_before:

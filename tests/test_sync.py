@@ -6931,3 +6931,36 @@ def test_successful_module_reorder_is_recorded(mock_course, mocker, tmp_path) ->
 
     assert run_sync(_config(), root) is False
     assert "last_synced" in _final_manifest(flush)["course_settings/module_order.toml"]
+
+
+# ---------------------------------------------------------------------------
+# Malformed YAML in a quiz or question file is reported like any other file's;
+# it must not abort the whole run
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "bad_file",
+    ["quizzes/a-quiz/a-quiz.md", "quizzes/a-quiz/questions/explain-something.md"],
+)
+def test_malformed_quiz_yaml_is_reported_and_run_continues(
+    mock_course, mocker, tmp_path, capsys, bad_file
+) -> None:
+    mocker.patch("markdown_to_canvas.manifest.flush")
+    root = _quiz_course_root(tmp_path)
+    (root / bad_file).write_text("---\ntitle: Unit 01: Intro\n---\n\nBody\n")
+    (root / "modules").mkdir()
+    (root / "modules" / "m.md").write_text("---\ntitle: Mod\n---\n")
+    mock_course.get_modules.return_value = []
+    mock_course.create_module.return_value = _mock_module(8080)
+    make_current(root)
+
+    had_errors = run_sync(_config(), root)
+
+    assert had_errors is True
+    mock_course.create_quiz.assert_not_called()
+    # Later phases still ran.
+    mock_course.create_module.assert_called_once()
+    out = capsys.readouterr().out
+    assert "malformed frontmatter" in out
+    assert bad_file in out
