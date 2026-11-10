@@ -68,3 +68,83 @@ README.md and ARCHITECTURE.md describe the behavior. No test covers the overwrit
 Likely fix: for a group, write each member to its own directory (for example
 `<output-dir>/<member name>`), or refuse a group for `publish` and tell the user
 to publish one key at a time.
+
+## `publish` ignores `.canvasignore`
+
+`update` skips every file that `.canvasignore` (or `.gitignore`) excludes.
+`publish` does not load the ignore matcher for content: `_discover_type`,
+`_find_syllabus` and `collect_reachable` (src/markdown_to_canvas/publish.py)
+walk `assignments/`, `modules/` and `pages/` directly. So a file that is kept
+off Canvas with `.canvasignore`, and has `published: true`, is put on the
+public site.
+
+Found on 2026-11-10 by reading the code, then confirmed with a script: a repo
+with `assignments/drafts/key.md` (`published: true`) and
+`assignments/drafts/` in `.canvasignore`. `publish.stage()` staged
+`assignments/drafts/key.md`; `update --check-as-new-course` did not process it.
+Not fixed, because no document says whether `.canvasignore` is meant to apply
+to `publish`.
+
+Likely fix: load `load_ignore_matcher(repo)` in `stage()` and skip ignored
+files in `_discover_type`, `_find_syllabus` and `collect_reachable`.
+
+## A module item with a non-http link is read as a local file
+
+`parse_module_body` (src/markdown_to_canvas/sync.py) makes an `ExternalUrl`
+item only for a link that starts with `http://` or `https://`. Any other link
+is resolved as a path. `- [Mail](mailto:a@b.c)` becomes a content item with
+`local_path = "modules/mailto:a@b.c"`, and `- [Top](#top)` becomes one with
+`local_path = "modules"`. `update` then prints `module item not in manifest
+(skipping)`, which does not name the real cause, and retries the module on
+every run.
+
+Found on 2026-11-10 by reading the code; confirmed by calling
+`parse_module_body` on those lines.
+
+Likely fix: use `links.has_url_scheme()` for the external test (decide first if
+Canvas accepts a `mailto:` ExternalUrl item), and report a `#anchor` link as an
+error.
+
+## A file that is not UTF-8, or a folder named like `x.md`, stops `update`
+
+`update` reads content files with `Path.read_text()` and no error handling. A
+content file with bytes that are not UTF-8 raises `UnicodeDecodeError`, and a
+folder whose name ends in `.md` inside a content folder (`pages/dir.md/`)
+raises `IsADirectoryError`. Either one stops the whole run with a traceback,
+where malformed frontmatter in the same file is reported and skipped.
+
+Found on 2026-11-10 with a script that ran `run_sync(mode="new_course")` on
+small repos (`pages/b.md` containing the bytes `\xff\xfe`, and
+`pages/dir.md/inner.txt`).
+
+Likely fix: in `_phase_content`, keep only `md_file.is_file()`, and make
+`_parse_frontmatter_or_warn` (and `check_title_collisions`) report
+`UnicodeDecodeError` like `yaml.YAMLError`.
+
+## A multiple-choice question with a wrong `correct` value uploads with no correct answer
+
+`quiz._parse_answers_section` gives weight 100 to the answer whose 1-based
+number equals `correct`. If `correct` is missing, is larger than the number of
+answers, or is a string such as `"2"`, every answer gets weight 0. Nothing
+reports this, so the question reaches Canvas with no correct answer. The same
+holds for `multiple_answers_question` when `correct` is not a list, and for
+`true_false_question` when `correct` is not a boolean.
+
+Found on 2026-11-10 by reading the code; not reproduced against Canvas, so what
+Canvas does with such a question is not measured.
+
+Likely fix: in `parse_question_file`, report an error (which skips the quiz)
+when no answer of a choice question has weight 100.
+
+## Frontmatter with no newline after the closing `---` is not read
+
+`convert.parse_frontmatter` looks for `"\n---\n"`. A file that ends right after
+the closing `---` (no final newline, so no body) has no match, and the whole
+file, frontmatter lines included, is treated as the body with no frontmatter.
+The page is uploaded with the file name as its title and the frontmatter text
+as its content, with no warning.
+
+Found on 2026-11-10 with a script (`pages/n.md` = `"---\ntitle: N\n---"`,
+`run_sync(mode="new_course")` reported no problem).
+
+Likely fix: also accept `"\n---"` at the end of the text.
