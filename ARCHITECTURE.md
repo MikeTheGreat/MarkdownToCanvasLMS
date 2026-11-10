@@ -733,6 +733,8 @@ missing.
 
 As with local modules, Canvas-only modules are repositioned only when
 `module_order.toml` itself is stale (or targeted, or `--force-uploads`).
+Canvas's insert-and-shift positioning keeps a correctly placed module in place
+while other modules are re-synced around it.
 
 `_reorder_modules()` returns `False` when any entry could not be positioned (a
 file not found locally, a module not synced yet, a Canvas-only name that
@@ -740,8 +742,6 @@ matches no module or several, or a failed reposition call). The caller then
 records the `module_order` manifest entry without `last_synced`, so the next
 update tries the order again and repeats the message until every entry is
 positioned.
-Canvas's insert-and-shift positioning keeps a correctly placed module in place
-while other modules are re-synced around it.
 
 ## `fix-manifest` Subcommand
 
