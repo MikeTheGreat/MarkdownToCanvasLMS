@@ -2181,11 +2181,16 @@ def _phase_modules(ctx: SyncContext, force_uploads: bool) -> None:
                 errors.append(f"module {md_file.name}: some items could not be added")
     if order_changed:
         ctx.counts.updated += 1
-        _reorder_modules(
+        all_positioned = _reorder_modules(
             course, order_entries, repo_path, manifest, errors,
             api=ctx.api, manifest_path=manifest_path, check_only=ctx.check_only,
         )
-        manifest_lib.record(manifest, manifest_path, _order_key, 0, "module_order")
+        # Left stale when a module could not be positioned, so the next
+        # update tries the order again.
+        manifest_lib.record(
+            manifest, manifest_path, _order_key, 0, "module_order",
+            mark_synced=all_positioned,
+        )
 
 
 def _phase_due_dates(ctx: SyncContext, due_dates: list) -> None:
@@ -3535,13 +3540,18 @@ def _reorder_modules(
     api=capi,
     manifest_path: Path | None = None,
     check_only: bool = False,
-) -> None:
+) -> bool:
     """Set module positions on Canvas without re-syncing content.
 
     Entries naming a local file resolve through the manifest as usual; entries
     naming a Canvas-only module resolve by name (cached in the manifest under
     EXTERNAL_MODULE_PREFIX, so the name lookup is skipped on later runs).
+
+    Returns True when every entry was positioned. False (each problem is
+    reported) tells the caller to leave module_order.toml stale, so the next
+    update tries again.
     """
+    all_positioned = True
     verb = "Would reorder" if check_only else "Reordering"
     modules_dir = repo_path / "modules"
     name_index: dict[str, list[int]] | None = None
@@ -3551,6 +3561,7 @@ def _reorder_modules(
             local_path = modules_dir / value
             if not local_path.exists():
                 msg = f"module_order.toml lists '{value}' but it was not found locally"
+                all_positioned = False
                 print(f"  WARNING: {msg}")
                 if errors is not None:
                     errors.append(msg)
@@ -3562,6 +3573,7 @@ def _reorder_modules(
                 or entry.get("canvas_type") != "module"
             ):
                 msg = f"module_order.toml lists '{value}' but it has not been synced to Canvas yet"
+                all_positioned = False
                 print(f"  WARNING: {msg}")
                 if errors is not None:
                     errors.append(msg)
@@ -3571,6 +3583,7 @@ def _reorder_modules(
                 api.reposition_module(course, entry["canvas_id"], position)
             except Exception as exc:
                 msg = f"failed to reposition module {local_key}: {exc}"
+                all_positioned = False
                 print(f"  WARNING: {msg}")
                 if errors is not None:
                     errors.append(msg)
@@ -3597,6 +3610,7 @@ def _reorder_modules(
             course, value, manifest, manifest_path, name_index, api=api
         )
         if canvas_id is None:
+            all_positioned = False
             print(f"  WARNING: {error}")
             if errors is not None:
                 errors.append(error or f"could not resolve module '{value}'")
@@ -3606,9 +3620,11 @@ def _reorder_modules(
             api.reposition_module(course, canvas_id, position)
         except Exception as exc:
             msg = f"failed to reposition Canvas module '{value}': {exc}"
+            all_positioned = False
             print(f"  WARNING: {msg}")
             if errors is not None:
                 errors.append(msg)
+    return all_positioned
 
 
 def _sync_module(
@@ -4306,13 +4322,14 @@ def run_targeted_sync(
                     manifest, local_key, file_path, force_uploads
                 ):
                     ctx.counts.updated += 1
-                    _reorder_modules(
+                    all_positioned = _reorder_modules(
                         course, _targeted_order_entries, repo_path, manifest,
                         errors, api=api, manifest_path=manifest_path,
                         check_only=check_only,
                     )
                     manifest_lib.record(
-                        manifest, manifest_path, local_key, 0, "module_order"
+                        manifest, manifest_path, local_key, 0, "module_order",
+                        mark_synced=all_positioned,
                     )
                 elif verbose:
                     print(f"Skipping (up-to-date): {local_key}")

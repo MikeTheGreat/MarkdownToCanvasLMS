@@ -6881,3 +6881,53 @@ def test_module_created_then_item_upload_fails_is_not_blocked_next_run(
     assert had_errors is False
     mock_course.create_module.assert_called_once()
     assert "already has a module named" not in capsys.readouterr().out
+
+
+def test_failed_module_reorder_is_retried_next_run(mock_course, mocker, tmp_path) -> None:
+    """A module that could not be positioned (Canvas error, or not synced yet)
+    must leave module_order.toml stale, so the next update positions it."""
+    root = tmp_path / "course"
+    _make_minimal_module_repo(root, ["week-1.md"])
+    order_path = root / "course_settings" / "module_order.toml"
+    order_path.parent.mkdir()
+    order_path.write_text('order = ["week-1.md"]\n')
+    _make_old(root / "modules" / "week-1.md")
+    preloaded = {
+        "modules/week-1.md": {
+            "canvas_id": 101, "canvas_type": "module",
+            "canvas_item_ids": {}, "last_synced": _FUTURE_SYNCED,
+        },
+    }
+    mocker.patch("markdown_to_canvas.manifest.load", return_value=preloaded)
+    flush = mocker.patch("markdown_to_canvas.manifest.flush")
+    module = _mock_module(101)
+    module.edit.side_effect = RuntimeError("Canvas is down")
+    mock_course.get_module.return_value = module
+    make_current(root)
+
+    assert run_sync(_config(), root) is True
+
+    entry = _final_manifest(flush)["course_settings/module_order.toml"]
+    assert "last_synced" not in entry
+
+
+def test_successful_module_reorder_is_recorded(mock_course, mocker, tmp_path) -> None:
+    root = tmp_path / "course"
+    _make_minimal_module_repo(root, ["week-1.md"])
+    order_path = root / "course_settings" / "module_order.toml"
+    order_path.parent.mkdir()
+    order_path.write_text('order = ["week-1.md"]\n')
+    _make_old(root / "modules" / "week-1.md")
+    preloaded = {
+        "modules/week-1.md": {
+            "canvas_id": 101, "canvas_type": "module",
+            "canvas_item_ids": {}, "last_synced": _FUTURE_SYNCED,
+        },
+    }
+    mocker.patch("markdown_to_canvas.manifest.load", return_value=preloaded)
+    flush = mocker.patch("markdown_to_canvas.manifest.flush")
+    mock_course.get_module.return_value = _mock_module(101)
+    make_current(root)
+
+    assert run_sync(_config(), root) is False
+    assert "last_synced" in _final_manifest(flush)["course_settings/module_order.toml"]
