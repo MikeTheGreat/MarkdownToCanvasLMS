@@ -1065,3 +1065,23 @@ def test_stage_expands_date_placeholder_from_snippet_in_module(tmp_path):
     text = (staging / "docs" / publish.staged_path("modules/week-1.md")).read_text()
     assert "## Week of Oct 27\n" in text
     assert "replace_date_with" not in text
+
+
+def test_module_overview_strips_frontmatter_snippet_marker(tmp_path):
+    """A module's PASTE_SNIPPET_INTO_FRONTMATTER line is frontmatter, as in
+    `update`: the snippet's YAML must not be pasted into the module body."""
+    repo = _dated_repo(tmp_path, "Body")
+    (repo / "snippets").mkdir()
+    (repo / "snippets" / "mod-defaults.md").write_text(
+        "published: true\nprerequisites:\n- Week Zero\n"
+    )
+    (repo / "modules").mkdir()
+    (repo / "modules" / "week-1.md").write_text(
+        "---\ntitle: Week 1\n---\n"
+        "[PASTE_SNIPPET_INTO_FRONTMATTER](../snippets/mod-defaults.md)\n\n"
+        "- [HW](../assignments/hw.md)\n"
+    )
+    text = publish.render_module_overview(repo / "modules" / "week-1.md", repo)
+    assert "Week Zero" not in text
+    assert "prerequisites" not in text
+    assert ">HW</a>" in text

@@ -417,7 +417,9 @@ def collect_reachable(
         if not src.exists() or src.suffix != ".md":
             continue
 
-        _, body = parse_frontmatter(src.read_text())
+        frontmatter, body = parse_frontmatter(src.read_text())
+        with contextlib.redirect_stdout(io.StringIO()):
+            _, body = expand_frontmatter_snippets(frontmatter, body, src, repo / "snippets")
         if flags is not None:
             filtered = apply_conditionals(body, flags, repo_rel, quiet=True)
             if filtered is not None:
@@ -622,6 +624,9 @@ def render_module_overview(
     """
     frontmatter, body = parse_frontmatter(module_md.read_text())
     title = frontmatter.get("title", module_md.stem)
+    # Only for the body: the PASTE_SNIPPET_INTO_FRONTMATTER lines must not
+    # reach preprocess_snippets, which would paste the snippet's YAML.
+    _, body = expand_frontmatter_snippets(frontmatter, body, module_md, repo / "snippets")
     source_desc = module_md.relative_to(repo).as_posix() if module_md.is_relative_to(repo) else module_md.name
     if flags is not None:
         body = apply_conditionals(body, flags, source_desc, errors)
