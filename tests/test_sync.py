@@ -7060,3 +7060,37 @@ def test_non_mapping_frontmatter_is_reported_and_run_continues(
     assert f"{bad_file}: malformed frontmatter" in out
     assert "must be a YAML mapping" in out
     mock_course.create_page.assert_called_once()  # pages/good.md
+
+
+# ---------------------------------------------------------------------------
+# A title that YAML reads as a number (title: 2026)
+# ---------------------------------------------------------------------------
+
+
+def _numeric_title_root(tmp_path: Path) -> Path:
+    root = tmp_path / "course"
+    for folder in ("pages", "assignments", "discussions", "modules"):
+        (root / folder).mkdir(parents=True)
+        (root / folder / "x.md").write_text("---\ntitle: 2026\n---\n\nBody\n")
+    make_current(root)
+    return root
+
+
+def test_numeric_title_real_sync(mock_course, mocker, tmp_path) -> None:
+    mocker.patch("markdown_to_canvas.manifest.flush")
+    root = _numeric_title_root(tmp_path)
+    mock_course.create_page.return_value = _mock_page(1, "2026")
+    mock_course.create_assignment.return_value = _mock_assignment(2)
+    mock_course.create_discussion_topic.return_value = _mock_discussion(3)
+    mock_course.get_modules.return_value = [SimpleNamespace(id=9, name="Other")]
+    mock_course.create_module.return_value = _mock_module(4)
+
+    assert run_sync(_config(), root) is False
+
+    assert mock_course.create_module.call_args[1]["module"]["name"] == "2026"
+    assert mock_course.create_page.call_args[1]["wiki_page"]["title"] == "2026"
+
+
+def test_numeric_title_check_as_new_course(tmp_path) -> None:
+    root = _numeric_title_root(tmp_path)
+    assert run_sync(_config(), root, mode="new_course") is False

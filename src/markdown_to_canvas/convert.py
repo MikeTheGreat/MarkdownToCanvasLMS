@@ -120,7 +120,8 @@ def parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
     """Return (frontmatter_dict, body_text). Body excludes the frontmatter block.
 
     Raises yaml.YAMLError for a block that is not valid YAML, and its subclass
-    FrontmatterNotMapping for one that is a list or a plain string.
+    FrontmatterNotMapping for one that is a list or a plain string. A ``title``
+    that YAML reads as a number or a date is returned as its text.
     """
     if not text.startswith("---\n"):
         return {}, text
@@ -134,6 +135,11 @@ def parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
             f"frontmatter must be a YAML mapping (key: value lines), "
             f"got a {type(frontmatter).__name__}"
         )
+    title = frontmatter.get("title")
+    if title is not None and not isinstance(title, str):
+        # `title: 2026` is a YAML number. Every reader treats the title as
+        # text (name lookups, slugs, due_dates matching), so make it text here.
+        frontmatter["title"] = str(title)
     return frontmatter, text[end + 5 :]
 
 
