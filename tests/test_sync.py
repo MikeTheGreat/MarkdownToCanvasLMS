@@ -6814,3 +6814,70 @@ def test_failed_rubric_association_leaves_discussion_stale(
     entry = _final_manifest(flush)["discussions/week1-intro.md"]
     assert entry["canvas_id"] == 55555
     assert "last_synced" not in entry
+
+
+# ---------------------------------------------------------------------------
+# A run that fails between creating a Canvas item and finishing it must leave
+# the new id in the manifest, so the next run does not create a second item
+# ---------------------------------------------------------------------------
+
+
+def test_quiz_created_then_question_upload_fails_is_not_duplicated(
+    mock_course, tmp_path
+) -> None:
+    root = _quiz_course_root(tmp_path)
+    make_current(root)
+    quiz = _mock_quiz(12345)
+    mock_course.create_quiz.return_value = quiz
+    mock_course.get_quiz.return_value = quiz
+    quiz.create_question.side_effect = RuntimeError("Canvas is down")
+
+    with pytest.raises(RuntimeError):
+        run_sync(_config(), root, mode="real")
+
+    manifest = tomllib.loads((root / ".manifest-canvas.toml").read_text())
+    entry = manifest["quizzes/a-quiz/a-quiz.md"]
+    assert entry["canvas_id"] == 12345
+    assert "last_synced" not in entry
+
+    # The next run finishes the same quiz.
+    quiz.create_question.side_effect = [_mock_quiz_question(i) for i in [101, 102]]
+    run_sync(_config(), root, mode="real")
+
+    mock_course.create_quiz.assert_called_once()
+    manifest = tomllib.loads((root / ".manifest-canvas.toml").read_text())
+    assert "last_synced" in manifest["quizzes/a-quiz/a-quiz.md"]
+
+
+def test_module_created_then_item_upload_fails_is_not_blocked_next_run(
+    mock_course, tmp_path, capsys
+) -> None:
+    root = tmp_path / "course"
+    (root / "modules").mkdir(parents=True)
+    (root / "modules" / "m.md").write_text(
+        "---\ntitle: Mod\n---\n- [Site](https://example.com)\n"
+    )
+    make_current(root)
+    module = _mock_module(8080)
+    mock_course.get_modules.return_value = []
+    mock_course.create_module.return_value = module
+    mock_course.get_module.return_value = module
+    module.create_module_item.side_effect = RuntimeError("Canvas is down")
+
+    with pytest.raises(RuntimeError):
+        run_sync(_config(), root, mode="real")
+
+    manifest = tomllib.loads((root / ".manifest-canvas.toml").read_text())
+    entry = manifest["modules/m.md"]
+    assert entry["canvas_id"] == 8080
+    assert "last_synced" not in entry
+
+    # Canvas now has the module; the next run must update it, not refuse it
+    # as an unlinked module with the same name.
+    mock_course.get_modules.return_value = [SimpleNamespace(id=8080, name="Mod")]
+    module.create_module_item.side_effect = [_mock_item(1)]
+    had_errors = run_sync(_config(), root, mode="real")
+
+    assert had_errors is False
+    mock_course.create_module.assert_called_once()
+    assert "already has a module named" not in capsys.readouterr().out

@@ -3729,6 +3729,11 @@ def _sync_module(
         print(f"  ERROR: {msg}")
         errors.append(msg)
         return False
+    if existing is None or existing.get("canvas_id") != module.id:
+        # A new Canvas module: record its id now, unstamped. If adding an item
+        # below fails, the next run updates this module; without the entry the
+        # same-name guard above would refuse it.
+        manifest_lib.record(manifest, manifest_path, local_key, module.id, "module", mark_synced=False)
     ctx.api.clear_module_items(module)
 
     had_warnings = False
@@ -3984,6 +3989,14 @@ def _sync_quiz(ctx: SyncContext, quiz_folder: Path, quiz_md: Path) -> None:
         warn(msg, errors)
     if not ctx.check_only:
         print(f"  Link: {result['html_url']}")
+    if existing is None or existing.get("canvas_id") != result["canvas_id"]:
+        # A new Canvas quiz: record its id now, unstamped. If a question
+        # upload below fails, the next run finishes this quiz instead of
+        # creating a second one.
+        manifest_lib.record(
+            manifest, manifest_path, local_key, result["canvas_id"], "quiz",
+            mark_synced=False,
+        )
     quiz_obj = ctx.api.get_quiz(course, result["canvas_id"])
     q_id_map = ctx.api.sync_quiz_questions(course, quiz_obj, questions)
     if ctx.api.finalize_quiz_publish_state(quiz_obj, published):

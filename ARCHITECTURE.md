@@ -177,6 +177,8 @@ A markdown link with a missing URL (e.g. `[text]( "title")`, produced by a bad o
 
 The manifest is flushed to disk immediately after every write (stub creation, asset upload, content upload) — not batched. This means an interrupted sync can be resumed without re-uploading already-completed items or losing Canvas IDs.
 
+A quiz and a module each take several Canvas calls: the create, then the questions or the items. `_sync_quiz()` and `_sync_module()` record a newly created item's `canvas_id` right after the create call, without `last_synced` (`record(..., mark_synced=False)`), and record the full entry at the end. If a later call raises (a Canvas error on one question, a network failure), the next run finds the id, sees the entry as stale and finishes the same item. Without the early record, the next run created a second quiz, and for a module the same-name guard refused the file until the user ran `fix-manifest`.
+
 **Console output:**
 
 ```text
