@@ -147,9 +147,6 @@ class Placeholder:
     format: str | None
     source: str  # the span as written, for messages
 
-    def describe(self) -> str:
-        return self.source
-
 
 def _is_placeholder_attrs(attrs: str) -> bool:
     return bool(_CLASS_TOKEN_RE.search(attrs.strip()))

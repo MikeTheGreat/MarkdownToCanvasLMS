@@ -450,14 +450,6 @@ def collect_reachable(
 # Navigation building
 # ---------------------------------------------------------------------------
 
-def discover_modules(repo: Path) -> list[Path]:
-    """Return module .md files in alphabetical order (matching the sync order)."""
-    modules_dir = repo / "modules"
-    if not modules_dir.exists():
-        return []
-    return sorted(modules_dir.glob("*.md"))
-
-
 def build_nav(repo: Path, flags: dict[str, bool] | None = None) -> list[Any]:
     """Build the MkDocs nav tree: Syllabus, Assignments, Modules.
 

@@ -94,30 +94,6 @@ def compute_relative(from_dir: str, to_path: str) -> str:
     return os.path.relpath(to_path, from_dir).replace(os.sep, "/")
 
 
-def iter_link_urls(content: str):
-    """Yield every URL that transform_links would consider, in order.
-
-    Markdown link/image destinations (``<>`` stripped, title removed) and raw
-    HTML ``<img src>`` / ``<a href>`` values. Inline ``$...$`` refs are not
-    included. Callers filter with ``is_relative_path_url``.
-    """
-    for m in MD_LINK_RE.finditer(content):
-        url, _title = split_url_title(m.group(2))
-        stripped = url.strip()
-        if stripped.startswith("<") and stripped.endswith(">"):
-            yield stripped[1:-1]
-        else:
-            yield url
-    for tag_re, attr_re in (
-        (_HTML_IMG_RE, _HTML_SRC_ATTR_RE),
-        (_HTML_A_RE, _HTML_HREF_ATTR_RE),
-    ):
-        for m in tag_re.finditer(content):
-            attr_m = attr_re.search(m.group(0))
-            if attr_m is not None:
-                yield attr_m.group(1)
-
-
 def transform_links(
     content: str,
     old_dir: str,

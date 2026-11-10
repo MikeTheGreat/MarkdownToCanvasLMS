@@ -41,9 +41,6 @@ SETTINGS_RELPATH = Path("course_settings") / "course_settings.toml"
 #: The example term file `import` writes (see migration 2 -> 3).
 TERM_RELPATH = Path("course_settings") / "term_dates.toml"
 
-#: Keys written first in course_settings.toml, in this order.
-VERSION_KEYS = ("format_version", "created_by", "upgraded_by")
-
 TAB_CONFIGURATION_KEY = "tab_configuration"
 
 
