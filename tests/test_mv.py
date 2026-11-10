@@ -1484,3 +1484,35 @@ class TestMvAfter:
         result = CliRunner().invoke(main, ["mv", "--after", self.OLD, self.NEW])
         assert result.exit_code == 0, result.output
         assert self.NEW in _read_manifest(repo / ".manifest-canvas-ol-3.toml")
+
+
+class TestCourseSettingsLineForms:
+    """front_page / dashboard_image are rewritten however the line is written."""
+
+    def _repo(self, tmp_path: Path, line: str) -> Path:
+        repo = _make_repo(tmp_path, {"pages/old-home.md": "# Home"})
+        settings = repo / "course_settings" / "course_settings.toml"
+        settings.write_text(settings.read_text() + line + "\ntitle = \"T\"\n")
+        return repo
+
+    @pytest.mark.parametrize(
+        "line, expected_line",
+        [
+            (
+                'front_page = "pages/old-home.md"  # the course home page',
+                'front_page = "pages/home.md"  # the course home page',
+            ),
+            ("front_page = 'pages/old-home.md'", 'front_page = "pages/home.md"'),
+            ('front_page="pages/old-home.md"   ', 'front_page = "pages/home.md"'),
+        ],
+    )
+    def test_front_page_line_with_comment_or_single_quotes(
+        self, tmp_path: Path, line: str, expected_line: str
+    ) -> None:
+        repo = self._repo(tmp_path, line)
+        run_mv(repo / "pages/old-home.md", repo / "pages/home.md")
+        text = (repo / "course_settings" / "course_settings.toml").read_text()
+        assert tomllib.loads(text)["front_page"] == "pages/home.md"
+        assert expected_line in text.splitlines()
+        assert 'title = "T"' in text
+

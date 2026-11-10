@@ -528,8 +528,16 @@ def _set_toml_string_value(content: str, key: str, value: str) -> str:
     comments and existing array formatting (e.g. due_dates) are left untouched.
     """
     escaped_value = value.replace("\\", "\\\\").replace('"', '\\"')
-    pattern = re.compile(rf'^{re.escape(key)}\s*=\s*".*"$', re.MULTILINE)
-    new_content, count = pattern.subn(f'{key} = "{escaped_value}"', content, count=1)
+    # The value may be a basic ("...") or literal ('...') string, and the line
+    # may end with spaces or a comment, which is kept.
+    pattern = re.compile(
+        rf"""^{re.escape(key)}[ \t]*=[ \t]*(?:"(?:[^"\\\n]|\\.)*"|'[^'\n]*')"""
+        r"(?P<comment>[ \t]*#[^\n]*)?[ \t]*$",
+        re.MULTILINE,
+    )
+    new_content, count = pattern.subn(
+        lambda m: f'{key} = "{escaped_value}"{m.group("comment") or ""}', content, count=1
+    )
     if count == 0:
         raise ValueError(f"Could not find top-level {key!r} assignment in course_settings.toml")
     return new_content
