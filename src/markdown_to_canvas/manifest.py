@@ -55,28 +55,6 @@ def manifest_path_for(repo_path: Path, config_path: Path | None) -> Path:
     return repo_path / manifest_name_for(config_path)
 
 
-def migrate_legacy_manifest(repo_path: Path, config_path: Path | None) -> Path:
-    """Resolve the manifest path, renaming a pre-per-config manifest into place.
-
-    Repos written by an older version of the tool have a single
-    ``.canvas-manifest.toml``. That file belongs to the default config, so it
-    is renamed to ``.manifest-canvas.toml`` (once, with a printed notice) and
-    only when the run is using the default config and the new name does not
-    already exist. A run pointed at some other canvas.toml never adopts it —
-    those Canvas IDs belong to a different course.
-    """
-    path = manifest_path_for(repo_path, config_path)
-    legacy = repo_path / LEGACY_MANIFEST_NAME
-    if (
-        path.name == manifest_name_for(None)
-        and not path.exists()
-        and legacy.exists()
-    ):
-        legacy.rename(path)
-        print(f"Renamed {LEGACY_MANIFEST_NAME} → {path.name} (one manifest per canvas.toml)")
-    return path
-
-
 def flag_change(
     entry: dict[str, Any], current_flags: dict[str, bool]
 ) -> tuple[str, bool, bool | None] | None:
