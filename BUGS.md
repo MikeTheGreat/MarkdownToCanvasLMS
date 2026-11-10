@@ -105,22 +105,6 @@ Likely fix: use `links.has_url_scheme()` for the external test (decide first if
 Canvas accepts a `mailto:` ExternalUrl item), and report a `#anchor` link as an
 error.
 
-## A file that is not UTF-8, or a folder named like `x.md`, stops `update`
-
-`update` reads content files with `Path.read_text()` and no error handling. A
-content file with bytes that are not UTF-8 raises `UnicodeDecodeError`, and a
-folder whose name ends in `.md` inside a content folder (`pages/dir.md/`)
-raises `IsADirectoryError`. Either one stops the whole run with a traceback,
-where malformed frontmatter in the same file is reported and skipped.
-
-Found on 2026-11-10 with a script that ran `run_sync(mode="new_course")` on
-small repos (`pages/b.md` containing the bytes `\xff\xfe`, and
-`pages/dir.md/inner.txt`).
-
-Likely fix: in `_phase_content`, keep only `md_file.is_file()`, and make
-`_parse_frontmatter_or_warn` (and `check_title_collisions`) report
-`UnicodeDecodeError` like `yaml.YAMLError`.
-
 ## A multiple-choice question with a wrong `correct` value uploads with no correct answer
 
 `quiz._parse_answers_section` gives weight 100 to the answer whose 1-based

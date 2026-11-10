@@ -88,9 +88,10 @@ Ranked by how serious they are. Each one is also in BUGS.md.
    file** (verified by calling `parse_module_body`). Low: the message is
    misleading and the module is retried every run. Not fixed: needs a decision
    on what such an item should become.
-6. **A non-UTF-8 file, or a folder named `x.md`, stops `update`** (verified
-   with a script). Low: rare input. Not fixed for lack of time; the fix is
-   small.
+6. (Fixed after this list was written: a non-UTF-8 file, or a folder named
+   `x.md`, stopped `update`. See the last commit on the branch; tests
+   `test_sync.py::test_non_utf8_page_is_reported_and_run_continues` and
+   `::test_folder_named_like_a_markdown_file_is_not_content`.)
 7. **Frontmatter with no newline after the closing `---` is not read**
    (verified with a script). Low: only a file with no body at all.
 8. **`mv` rewrites links inside fenced code blocks** (old entry). See section 9:

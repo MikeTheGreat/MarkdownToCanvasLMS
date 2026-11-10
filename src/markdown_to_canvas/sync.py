@@ -1142,7 +1142,7 @@ def _file_referenced_snippets(path: Path, snippets_dir: Path) -> set[Path]:
     """
     try:
         _, body = parse_frontmatter(path.read_text())
-    except yaml.YAMLError:
+    except (yaml.YAMLError, UnicodeDecodeError):
         return set()
     return find_referenced_snippets(body, path, snippets_dir)
 
@@ -1285,6 +1285,9 @@ def _parse_frontmatter_or_warn(
         return parse_frontmatter(md_file.read_text())
     except yaml.YAMLError as exc:
         _warn_malformed_frontmatter(local_key, exc, errors)
+        return None
+    except UnicodeDecodeError as exc:
+        warn(f"ERROR: {local_key}: the file is not valid UTF-8 text: {exc}", errors)
         return None
 
 
@@ -2102,6 +2105,8 @@ def _phase_content(ctx: SyncContext) -> bool:
     all_content_files: list[Path] = []
     for content_dir in content_dirs:
         for md_file in sorted(content_dir.rglob("*.md")):
+            if not md_file.is_file():
+                continue  # a folder whose name ends in .md
             if matcher.is_ignored(md_file, repo_path):
                 if verbose:
                     print(f"Ignoring: {md_file.relative_to(repo_path).as_posix()}")

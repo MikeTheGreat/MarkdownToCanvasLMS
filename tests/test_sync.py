@@ -7094,3 +7094,42 @@ def test_numeric_title_real_sync(mock_course, mocker, tmp_path) -> None:
 def test_numeric_title_check_as_new_course(tmp_path) -> None:
     root = _numeric_title_root(tmp_path)
     assert run_sync(_config(), root, mode="new_course") is False
+
+
+# ---------------------------------------------------------------------------
+# Unreadable content: a file that is not UTF-8, a folder named like a file
+# ---------------------------------------------------------------------------
+
+
+def test_non_utf8_page_is_reported_and_run_continues(
+    mock_course, mocker, tmp_path, capsys
+) -> None:
+    mocker.patch("markdown_to_canvas.manifest.flush")
+    root = tmp_path / "course"
+    (root / "pages").mkdir(parents=True)
+    (root / "pages" / "bad.md").write_bytes(b"---\ntitle: Bad\n---\n\xff\xfe text\n")
+    (root / "pages" / "good.md").write_text("---\ntitle: Good\n---\n\nBody\n")
+    mock_course.create_page.return_value = _mock_page(1, "good")
+    make_current(root)
+
+    had_errors = run_sync(_config(), root)
+
+    assert had_errors is True
+    out = capsys.readouterr().out
+    assert "pages/bad.md" in out and "not valid UTF-8" in out
+    mock_course.create_page.assert_called_once()
+
+
+def test_folder_named_like_a_markdown_file_is_not_content(
+    mock_course, mocker, tmp_path
+) -> None:
+    mocker.patch("markdown_to_canvas.manifest.flush")
+    root = tmp_path / "course"
+    (root / "pages" / "notes.md").mkdir(parents=True)
+    (root / "pages" / "notes.md" / "inner.txt").write_text("x")
+    (root / "pages" / "good.md").write_text("---\ntitle: Good\n---\n\nBody\n")
+    mock_course.create_page.return_value = _mock_page(1, "good")
+    make_current(root)
+
+    assert run_sync(_config(), root) is False
+    mock_course.create_page.assert_called_once()
