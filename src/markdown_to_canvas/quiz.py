@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from .conditionals import apply_conditionals
 from .date_placeholders import DatePlaceholderContext, expand as expand_dates
@@ -92,7 +93,11 @@ def split_quiz_body(body: str, quiz_md: Path) -> tuple[str, list[Path]]:
         m = None if is_fenced else _QUIZ_LINK_RE.match(line)
         if m:
             href = m.group(2)
-            question_files.append((quiz_md.parent / href).resolve())
+            path = (quiz_md.parent / href).resolve()
+            if not path.exists():
+                # Percent-encoded, as Pandoc needs for a path with spaces.
+                path = (quiz_md.parent / unquote(href)).resolve()
+            question_files.append(path)
         else:
             description_lines.append(line)
     return "\n".join(description_lines).strip(), question_files

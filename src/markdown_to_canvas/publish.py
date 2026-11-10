@@ -31,6 +31,7 @@ from .convert import (
     expand_frontmatter_snippets,
     markdown_to_html,
     preprocess_snippets,
+    warn,
 )
 from .ignore import load_ignore_matcher
 from .link_rewrite import check_local_links, infer_canvas_type
@@ -432,7 +433,7 @@ def collect_reachable(
             body = preprocess_snippets(body, src, repo / "snippets", flags=flags)
 
         if repo_rel.startswith("modules/"):
-            for item in parse_module_body(body, src, repo):
+            for item in parse_module_body(body, src, repo, outside=[]):
                 if not _item_published(item, repo, flags):
                     continue
                 if item["type"] == "content" and item["local_path"] not in visited:
@@ -637,7 +638,10 @@ def render_module_overview(
     )
     if dates is not None:
         body, _ = date_placeholders.expand(body, dates, source_desc, errors, escape=False)
-    items = parse_module_body(body, module_md, repo)
+    outside: list[str] = []
+    items = parse_module_body(body, module_md, repo, outside=outside)
+    for msg in outside:
+        warn(f"ERROR: {msg}", errors)
 
     out: list[str] = [f"# {title}", ""]
     in_list = False

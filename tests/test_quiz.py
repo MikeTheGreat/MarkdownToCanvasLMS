@@ -734,3 +734,18 @@ def test_known_sections_and_fenced_headings_do_not_warn(tmp_path, capsys):
     )
     parse_question_file(md)
     assert "WARNING" not in capsys.readouterr().out
+
+
+def test_split_quiz_body_decodes_percent_encoded_question_path(tmp_path):
+    """A question link written the way Pandoc needs it in a page body
+    (percent-encoded) names the same file as the raw path."""
+    from markdown_to_canvas.quiz import split_quiz_body
+
+    quiz_md = tmp_path / "q.md"
+    (tmp_path / "questions").mkdir()
+    target = tmp_path / "questions" / "what is é.md"
+    target.write_text("x")
+    for href in ("questions/what is é.md", "questions/what%20is%20%C3%A9.md"):
+        desc, paths = split_quiz_body(f"Intro\n\n1. [Q]({href})\n", quiz_md)
+        assert paths == [target.resolve()], href
+        assert desc == "Intro"

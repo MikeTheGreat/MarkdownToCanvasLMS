@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
+from urllib.parse import unquote
 from typing import Any, Literal
 
 import click
@@ -40,7 +41,7 @@ from .convert import (
 from .hashing import canonical_hash as _section_hash
 from .ignore import IgnoreMatcher, load_ignore_matcher
 from .link_rewrite import StubRefused, extract_local_refs, infer_canvas_type, rewrite_links
-from .links import LINK_TEXT
+from .links import LINK_TEXT, split_suffix
 from .orphans import ResourceKey, extract_canvas_refs
 from . import checkpoints as checkpoints_lib
 from .quiz import parse_question_file, parse_quiz_file
@@ -1313,10 +1314,37 @@ def _parse_item_attrs(comment_text: str) -> dict[str, str]:
     return {m.group(1): m.group(2) for m in _ITEM_ATTR_KV_RE.finditer(comment_text)}
 
 
+def _resolve_item_href(href: str, module_file: Path) -> Path:
+    """The file a module item's link names.
+
+    The path as written wins when that file exists. Otherwise the forms that
+    Pandoc needs in page bodies are accepted too: ``<path with spaces>``,
+    percent-encoding (``My%20Page.md``) and a ``#fragment``/``?query`` suffix.
+    """
+    href = href.strip()
+    as_written = (module_file.parent / href).resolve()
+    if as_written.exists():
+        return as_written
+    if href.startswith("<") and href.endswith(">"):
+        href = href[1:-1]
+        as_written = (module_file.parent / href).resolve()
+        if as_written.exists():
+            return as_written
+    path_part, _suffix = split_suffix(href)
+    return (module_file.parent / unquote(path_part)).resolve()
+
+
 def parse_module_body(
-    body: str, module_file: Path, course_root: Path
+    body: str, module_file: Path, course_root: Path,
+    outside: list[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Parse a module body into an ordered list of item dicts."""
+    """Parse a module body into an ordered list of item dicts.
+
+    An item whose link resolves outside the course repo is left out. Its
+    message is appended to ``outside`` when the caller gives a list (the
+    caller then reports it, or ignores it in a passive probe); otherwise it
+    is printed as a warning.
+    """
     items: list[dict[str, Any]] = []
     for line, is_fenced in iter_lines_with_fence_info(body):
         if is_fenced:
@@ -1356,8 +1384,20 @@ def parse_module_body(
                     }
                 )
             else:
-                resolved = (module_file.parent / href).resolve()
-                local_path = resolved.relative_to(course_root.resolve()).as_posix()
+                resolved = _resolve_item_href(href, module_file)
+                try:
+                    local_path = resolved.relative_to(course_root.resolve()).as_posix()
+                except ValueError:
+                    msg = (
+                        f"{module_file.name}: item '{title}' links to {href}, "
+                        f"which is outside the course repo (check the number "
+                        f"of ../ segments); the item is skipped"
+                    )
+                    if outside is None:
+                        print(f"  WARNING: {msg}")
+                    else:
+                        outside.append(msg)
+                    continue
                 items.append(
                     {
                         "type": "content", "title": title, "local_path": local_path,
@@ -2168,7 +2208,7 @@ def _phase_modules(ctx: SyncContext, force_uploads: bool) -> None:
                 # worst re-syncs a module unnecessarily. The real _sync_module
                 # pass applies (and reports errors for) the directives.
                 body = preprocess_snippets(body, md_file, snippets_dir)
-                items = parse_module_body(body, md_file, repo_path)
+                items = parse_module_body(body, md_file, repo_path, outside=[])
                 refs = {i["local_path"] for i in items if i["type"] == "content"}
                 if refs & synced_keys:
                     modules_with_updated_refs.add(md_file)
@@ -3696,7 +3736,10 @@ def _sync_module(
         print(f"  Skipping upload due to errors: {local_key}")
         return False
     body, dates_used = expanded
-    items = parse_module_body(body, md_file, repo_root)
+    outside_items: list[str] = []
+    items = parse_module_body(body, md_file, repo_root, outside=outside_items)
+    for msg in outside_items:
+        print(f"  WARNING: {msg}")
     for item in items:
         if item.get("type") == "content" and item.get("published") is None:
             item["published"] = _content_default_published(
@@ -3758,7 +3801,9 @@ def _sync_module(
         manifest_lib.record(manifest, manifest_path, local_key, module.id, "module", mark_synced=False)
     ctx.api.clear_module_items(module)
 
-    had_warnings = False
+    # An item left out because it points outside the repo counts like an item
+    # Canvas refused: the module is reported and retried.
+    had_warnings = bool(outside_items)
     canvas_item_ids: dict[str, int] = {}
     for item in items:
         item_id, unpub_warn = ctx.api.add_module_item(module, item, manifest)
@@ -4142,7 +4187,7 @@ def _get_file_refs(
         except yaml.YAMLError:
             return set()
         body = preprocess_snippets(body, file_path, snippets_dir)
-        items = parse_module_body(body, file_path, repo_root)
+        items = parse_module_body(body, file_path, repo_root, outside=[])
         return {item["local_path"] for item in items if item["type"] == "content"}
     if folder in ("assets", "snippets", "course_settings"):
         return set()

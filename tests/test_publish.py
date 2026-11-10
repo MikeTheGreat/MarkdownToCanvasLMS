@@ -1085,3 +1085,15 @@ def test_module_overview_strips_frontmatter_snippet_marker(tmp_path):
     assert "Week Zero" not in text
     assert "prerequisites" not in text
     assert ">HW</a>" in text
+
+
+def test_module_item_outside_repo_is_a_publish_error(tmp_path):
+    repo = _dated_repo(tmp_path, "Body")
+    (repo / "modules").mkdir()
+    (repo / "modules" / "week-1.md").write_text(
+        "---\ntitle: Week 1\npublished: true\n---\n"
+        "- [Out](../../elsewhere/x.md)\n- [HW](../assignments/hw.md)\n"
+    )
+    info = publish.stage(repo, tmp_path / "staging")
+    assert len(info["errors"]) == 1
+    assert "outside the course repo" in info["errors"][0]

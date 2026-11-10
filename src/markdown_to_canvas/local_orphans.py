@@ -329,11 +329,11 @@ def _module_refs(
     file_path: Path, repo_root: Path, snippets_dir: Path, errors: list[tuple[str, str]]
 ) -> set[str]:
     _frontmatter, body = _read_markdown(file_path, snippets_dir)
-    try:
-        items = parse_module_body(body, file_path, repo_root)
-    except ValueError:
+    outside: list[str] = []
+    items = parse_module_body(body, file_path, repo_root, outside=outside)
+    if outside:
         # An item pointing outside the repo. Report it rather than silently
-        # dropping the module's whole item list, which would manufacture orphans.
+        # dropping it; the module's other items still count as references.
         errors.append(
             (
                 _rel(file_path, repo_root),
@@ -343,7 +343,6 @@ def _module_refs(
                 ),
             )
         )
-        return set()
     return {item["local_path"] for item in items if item["type"] == "content"}
 
 

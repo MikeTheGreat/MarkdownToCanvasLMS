@@ -6964,3 +6964,65 @@ def test_malformed_quiz_yaml_is_reported_and_run_continues(
     out = capsys.readouterr().out
     assert "malformed frontmatter" in out
     assert bad_file in out
+
+
+# ---------------------------------------------------------------------------
+# Module item paths: the same link forms that work in page bodies
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "href",
+    [
+        "../pages/My Page é.md",           # raw (always worked)
+        "../pages/My%20Page%20%C3%A9.md",  # percent-encoded, as Pandoc needs in bodies
+        "<../pages/My Page é.md>",         # <path with spaces>
+        '<../pages/My Page é.md> "Title"',
+        "../pages/My%20Page%20%C3%A9.md#section",
+    ],
+)
+def test_module_item_path_forms(tmp_path, href) -> None:
+    (tmp_path / "modules").mkdir()
+    (tmp_path / "pages").mkdir()
+    (tmp_path / "pages" / "My Page é.md").write_text("x")
+    module = tmp_path / "modules" / "m.md"
+    items = parse_module_body(f"- [Page]({href})\n", module, tmp_path)
+    assert [(i["type"], i.get("local_path")) for i in items] == [
+        ("content", "pages/My Page é.md")
+    ]
+
+
+def test_module_item_outside_repo_is_reported_not_raised(tmp_path, capsys) -> None:
+    root = tmp_path / "course"
+    (root / "modules").mkdir(parents=True)
+    module = root / "modules" / "m.md"
+    items = parse_module_body(
+        "- [Out](../../elsewhere/x.md)\n- [Site](https://example.com)\n", module, root
+    )
+    assert [i["type"] for i in items] == ["ExternalUrl"]
+    out = capsys.readouterr().out
+    assert "outside the course repo" in out and "../../elsewhere/x.md" in out
+
+
+def test_module_with_item_outside_repo_syncs_other_items_and_is_retried(
+    mock_course, mocker, tmp_path, capsys
+) -> None:
+    flush = mocker.patch("markdown_to_canvas.manifest.flush")
+    root = tmp_path / "course"
+    (root / "modules").mkdir(parents=True)
+    (root / "modules" / "m.md").write_text(
+        "---\ntitle: Mod\n---\n- [Out](../../elsewhere/x.md)\n- [Site](https://example.com)\n"
+    )
+    make_current(root)
+    module = _mock_module(8080)
+    mock_course.get_modules.return_value = []
+    mock_course.create_module.return_value = module
+    module.create_module_item.side_effect = [_mock_item(1)]
+
+    had_errors = run_sync(_config(), root)
+
+    assert had_errors is True
+    assert module.create_module_item.call_count == 1  # the ExternalUrl item
+    assert "outside the course repo" in capsys.readouterr().out
+    entry = _final_manifest(flush)["modules/m.md"]
+    assert entry["canvas_id"] == 8080 and "last_synced" not in entry
