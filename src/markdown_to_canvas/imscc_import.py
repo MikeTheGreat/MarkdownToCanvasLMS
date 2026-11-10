@@ -1549,10 +1549,9 @@ _SUPPORTED_QUESTION_TYPES = frozenset({
 })
 
 
-def _extract_choice_answers(item_el: ET.Element) -> tuple[list[tuple[str, str]], str]:
-    """Extract answers and correct identifier for multiple choice and true/false."""
+def _choice_labels(item_el: ET.Element) -> list[tuple[str, str]]:
+    """(ident, text) of every response_label in the item's render_choice."""
     answers: list[tuple[str, str]] = []
-    correct_ident: str = ""
     for rl_el in item_el.iter():
         if _strip_ns(rl_el.tag) == "render_choice":
             for label_el in rl_el:
@@ -1560,6 +1559,13 @@ def _extract_choice_answers(item_el: ET.Element) -> tuple[list[tuple[str, str]],
                     ident = label_el.get("ident", "")
                     text = _qti_text(label_el)
                     answers.append((ident, text))
+    return answers
+
+
+def _extract_choice_answers(item_el: ET.Element) -> tuple[list[tuple[str, str]], str]:
+    """Extract answers and correct identifier for multiple choice and true/false."""
+    answers = _choice_labels(item_el)
+    correct_ident: str = ""
     for cond_el in item_el.iter():
         if _strip_ns(cond_el.tag) == "varequal":
             correct_ident = (cond_el.text or "").strip()
@@ -1569,15 +1575,8 @@ def _extract_choice_answers(item_el: ET.Element) -> tuple[list[tuple[str, str]],
 
 def _extract_multiple_answers(item_el: ET.Element) -> tuple[list[tuple[str, str]], list[str]]:
     """Extract answers and correct identifiers for multiple answers."""
-    answers: list[tuple[str, str]] = []
+    answers = _choice_labels(item_el)
     correct_idents: list[str] = []
-    for rl_el in item_el.iter():
-        if _strip_ns(rl_el.tag) == "render_choice":
-            for label_el in rl_el:
-                if _strip_ns(label_el.tag) == "response_label":
-                    ident = label_el.get("ident", "")
-                    text = _qti_text(label_el)
-                    answers.append((ident, text))
     for cond_el in item_el.iter():
         if _strip_ns(cond_el.tag) == "and":
             for child in cond_el:
