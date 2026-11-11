@@ -6,20 +6,24 @@ claim is reasoning only.
 
 ## 1. Summary
 
-**Status: not finished.** The run was paused on 2026-11-10 when the usage
-quota ran low. Tasks 1 and 3 are done. Task 2 covered `sync.py` (content,
-quiz and module paths), `mv.py`, `publish.py`, `convert.py`, `quiz.py`,
-`manifest.py`, `links.py` and `link_rewrite.py`. Task 4 has the survey and two
-merges. See "Work remaining" at the end of this file.
+**Status: tasks 1, 3 and 4 are done. Task 2 is done for the modules listed
+below; the rest are listed under "Work remaining" at the end of this file.**
+The run was paused once on 2026-11-10 when the usage quota ran out, and then
+continued in the same session.
 
-- Bugs fixed, each proved by a test first: 12 (2 from BUGS.md, 10 found in the
+- Reviewed for correctness: `sync.py` (content, quiz, module, syllabus,
+  settings, targeted sync, prune), `mv.py`, `publish.py`, `convert.py`,
+  `quiz.py`, `manifest.py`, `links.py`, `link_rewrite.py`, `conditionals.py`,
+  `cp.py` (planner and write phase), `unrecorded_moves.py`.
+- Bugs fixed, each proved by a test first: 15 (2 from BUGS.md, 13 found in the
   review). One more commit (`00de9e3`) fixes a regression that my first fix
   caused.
-- Suspected bugs not fixed: 8 (5 new BUGS.md entries, 3 old entries left in
+- Suspected bugs not fixed: 9 (6 new BUGS.md entries, 3 old entries left in
   place).
 - Dead code removed: 11 private names in 3 commits. Found and not removed: 2.
-- Duplication: 2 identical, 9 near-identical, 6 similar-purpose cases. Merged: 2.
-- Tests before: 2708 passed, 0 failed. Tests now: 2748 passed, 0 failed
+- Duplication: 2 identical, 9 near-identical, 6 similar-purpose cases.
+  Merged: 5 (in 4 commits).
+- Tests before: 2708 passed, 0 failed. Tests now: 2758 passed, 0 failed
   (verified, `uv run pytest -q` before every code commit).
 
 ## 2. Setup notes
@@ -57,6 +61,10 @@ Each fix has a test that failed before the fix and passes after it (verified).
 | `ca89881` | Frontmatter that is valid YAML but not a mapping (a list, or plain text) raised `AttributeError`. | `test_sync.py::test_non_mapping_frontmatter_is_reported_and_run_continues` | `update` stopped with `'list' object has no attribute 'get'`. |
 | `c136691` | `title: 2026` (a YAML number) on a module raised `AttributeError` in the same-name check; on a page it stopped `--check-as-new-course`. | `test_sync.py::test_numeric_title_real_sync`, `::test_numeric_title_check_as_new_course` | `update` stopped with a traceback. |
 
+| `d46c22b` | A content file that is not UTF-8 raised `UnicodeDecodeError`; a folder whose name ends in `.md` raised `IsADirectoryError`. | `test_sync.py::test_non_utf8_page_is_reported_and_run_continues`, `::test_folder_named_like_a_markdown_file_is_not_content` | `update` stopped with a traceback. |
+| `06f517b` | `update -s` (or `-t`) on a question file created a new quiz from that file; on a snippet, a question-bank file or a non-`.md` file it created a new page; on a folder it raised `IsADirectoryError`. | `test_sync.py::test_single_target_question_file_syncs_its_quiz`, `::test_single_target_that_is_not_content_is_not_uploaded`, `::test_single_target_folder_is_reported_not_raised` | A stray quiz or page in Canvas, or a traceback. |
+| `8d85db1` | When setting the front page failed, the `front_page` settings section was already recorded as applied. | `test_sync.py::test_failed_front_page_is_retried_next_run` | One warning; later runs did not set the front page. |
+
 Related commit: `00de9e3` fixes a regression from `4c95524`. After snippets
 were expanded in module files, a module's `PASTE_SNIPPET_INTO_FRONTMATTER` line
 was expanded as a block snippet in `publish`, so the snippet's YAML was pasted
@@ -88,14 +96,21 @@ Ranked by how serious they are. Each one is also in BUGS.md.
    file** (verified by calling `parse_module_body`). Low: the message is
    misleading and the module is retried every run. Not fixed: needs a decision
    on what such an item should become.
-6. (Fixed after this list was written: a non-UTF-8 file, or a folder named
-   `x.md`, stopped `update`. See the last commit on the branch; tests
-   `test_sync.py::test_non_utf8_page_is_reported_and_run_continues` and
-   `::test_folder_named_like_a_markdown_file_is_not_content`.)
+6. **`prune` loses its "in use" protection when the syllabus cannot be read**
+   (verified by reading `sync._in_use_resources`: `except Exception: pass`).
+   A network error during the lookup lets `prune --delete` delete items the
+   syllabus links to. Not fixed: the docstring of `get_syllabus_body` says the
+   callers degrade on purpose. See section 9.
 7. **Frontmatter with no newline after the closing `---` is not read**
    (verified with a script). Low: only a file with no body at all.
 8. **`mv` rewrites links inside fenced code blocks** (old entry). See section 9:
    ARCHITECTURE.md says this is by design.
+9. **A freshly imported repo makes `update` report due_dates "errors"**
+   (verified: imported `tests/fixtures/imscc`, then ran
+   `update --check-as-new-course`). `import` writes `unlock_at = ""`, and
+   `update` reports an empty value as a warning in the error list. Low: noise,
+   and a non-zero result on a clean import. Not fixed: the warning is
+   deliberate and tested. See section 9.
 
 Smaller observations, not in BUGS.md:
 
@@ -156,9 +171,9 @@ the branch as it is now.
 | --- | --- | --- | --- | --- |
 | 1 | Identical | `markdown_cleanup.py` `_fix_emphasis_paragraph`, `_emphasis_pairs` | Protected-span mask and list of `*` runs | Merged in `41a4710` (`_star_runs`) |
 | 2 | Identical | `imscc_import.py` `_extract_choice_answers`, `_extract_multiple_answers` | `render_choice`/`response_label` loop | Merged in `330680a` (`_choice_labels`) |
-| 3 | Near-identical | `publish.py:277`, `:522`, `:530`, `:620` | `x.relative_to(repo).as_posix() if x.is_relative_to(repo) else x.name` | Merge (one small helper) |
-| 4 | Near-identical | `sync.py:3862`, `:3920`, `:4089` | Build `[quiz_md] + questions/*.md` | Merge (one small helper) |
-| 5 | Near-identical | `sync.py:3031`, `:3164`, `:3974` | Resolve `assignment_group_id`, delete the key when unknown | Merge |
+| 3 | Near-identical | `publish.py`, four places | `x.relative_to(repo).as_posix() if x.is_relative_to(repo) else x.name` | Merged in `a42069d` (`_describe_path`) |
+| 4 | Near-identical | `sync.py` `_quiz_needs_sync`, `_sync_quiz` (twice) | Build `[quiz_md] + questions/*.md` | Merged in `2d058de` (`_quiz_files`) |
+| 5 | Near-identical | `sync.py` `_upload_assignment`, `_upload_discussion`, `_sync_quiz` | Resolve `assignment_group_id`, delete the key when unknown | Merged in `2d058de` (`_resolve_assignment_group_in`) |
 | 6 | Near-identical | `cli.py:627`, `:691`, `:901`, `:1462` (and variants at `:572`, `:1384`) | The `--config` option declaration | Merge later (a shared decorator, like `_course_dir_argument`) |
 | 7 | Near-identical | `links.py:20-31`, `link_rewrite.py:18-21`, `convert.py:28,37`, `publish.py:361` | The same link, `<img>`, `<a>` and inline-snippet regexes, defined 2 to 3 times | Merge later (import them from `links.py`) |
 | 8 | Near-identical | `sync.py:50`, `canvas_api.py:1165`, `imscc_import.py:1103` | `_DATE_KEYS`; also `ManifestDict` in `manifest.py:12` and `link_rewrite.py:16` | Merge later |
@@ -200,6 +215,15 @@ the branch as it is now.
 - **Removed `manifest.migrate_legacy_manifest` (`578ccc7`).** It is outside
   `repo_format` and nothing calls it. It is in its own commit so that you can
   revert it alone.
+- **Targets of `-t`/`-s` (`06f517b`).** A file inside a quiz folder now syncs
+  that quiz. A folder, a snippet, a question bank and a non-`.md` file are
+  skipped with a warning (a warning only, not an error, like the existing
+  message for other `course_settings` files).
+- **Front page retry (`8d85db1`).** A front page that cannot be set (also an
+  unpublished page) is tried again, and reported again, on every run.
+- **Cases 4 and 5 of the duplication table share one commit (`2d058de`).** Both
+  are in `sync.py`, and I could not split one file into two commits without
+  interactive staging.
 - **Not fixed on purpose:** the import time-zone bug, `publish` with a group
   key, `mv` in fenced code, and `publish` with `.canvasignore`. Each needs your
   decision (section 9).
@@ -231,18 +255,27 @@ the branch as it is now.
    course directory, so `publish 13` from another folder writes `./site`
    there. Intended?
 7. **`publish.render_quiz_study_guide`** is used only by tests. Keep or remove?
+8. **Empty `due_dates` values.** README.md says an empty string means "leave
+   alone", `import` writes empty strings, and `update` reports them as a
+   warning in the error list. Should `import` write `"KEEP"`, or should the
+   notice stop counting as an error?
+9. **`prune` when Canvas cannot be read.** Should `prune --delete` stop when it
+   cannot read the syllabus, in place of deleting without the "in use" check?
+10. **Frontmatter with no newline after the closing `---`** (section 4, item
+    7). The fix changes how an existing file is read, so under the
+    format-version rule I did not make it. Do you want it, with or without a
+    version bump?
 
-## Work remaining (for the next session)
+## Work remaining
 
-- Task 2, areas not reviewed yet: `cp.py`, `clean_manifest.py`,
-  `pair_manifest.py`, `unrecorded_moves.py`, `orphans.py` and `run_prune`,
-  `run_targeted_sync`, `sync_course_settings` and `sync_syllabus`,
-  `conditionals.py`, `date_placeholders.py`, `relative_dates.py`,
-  `generate_due_dates.py`, `course_registry.py`, `cli.py`, `imscc_import.py`,
-  `markdown_cleanup.py`, `canvas_api.py` (most of it).
-- Task 2, the comparison of `import` with the other three core commands has
-  not been done.
-- Task 4: cases 3, 4, 5 and 11 are small, clear merges with test coverage and
-  are not done yet.
-- Suspected bugs 6 and 7 in section 4 have small fixes that could be proved
-  and applied.
+- Task 2, not reviewed: `clean_manifest.py`, `pair_manifest.py`, `orphans.py`,
+  `date_placeholders.py`, `relative_dates.py`, `generate_due_dates.py`,
+  `checkpoints.py`, `course_registry.py`, `cli.py`, `imscc_import.py`,
+  `markdown_cleanup.py`, `grid_tables.py`, `repo_format.py`, and most of
+  `canvas_api.py` and `local_orphans.py`.
+- Task 2, `import` compared with the other core commands: only one check was
+  made (import the fixture, then `update --check-as-new-course`), which found
+  the empty `due_dates` values. `mv` and `publish` were compared with `update`
+  in detail; `import` was not.
+- Task 4: case 11 (the module probe in `_phase_modules` and `_get_file_refs`)
+  is a small merge that is not done.

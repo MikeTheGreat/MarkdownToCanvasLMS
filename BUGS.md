@@ -132,3 +132,39 @@ Found on 2026-11-10 with a script (`pages/n.md` = `"---\ntitle: N\n---"`,
 `run_sync(mode="new_course")` reported no problem).
 
 Likely fix: also accept `"\n---"` at the end of the text.
+
+## A freshly imported repo makes `update` report due_dates "errors"
+
+`import` writes every `due_dates` row with all three date keys, and uses an
+empty string for a date the item does not have, for example
+`{name = "Week 01 Forum", type = "discussion", unlock_at = "", due_at = "2025-09-10T23:59:00", lock_at = ""}`
+(`imscc_import._due_dates_rows`). `update` treats an empty value as KEEP but
+also prints `WARNING: ...: due_dates entry has empty value for unlock_at,
+lock_at — treating as KEEP (use 'KEEP', ... to suppress this warning)` and adds
+it to the error list (`sync._resolve_date_overrides`), so the run ends with
+"errors occurred". README.md says an empty string means "leave alone". So the
+two commands disagree: one writes a value that the other reports.
+
+Found on 2026-11-10 by importing `tests/fixtures/imscc` and running
+`update --check-as-new-course` on the result. Not fixed, because the warning is
+deliberate (test_due_dates.py checks it) and the fix is a choice.
+
+Likely fix: make `import` write `"KEEP"` for a date the item does not have (the
+same meaning, no warning), or stop counting the empty-value notice as an error.
+
+## `prune` deletes without its "in use" protection when Canvas cannot be read
+
+`sync._in_use_resources` finds what the syllabus and the front page use, so
+that `prune` does not delete those items. Each lookup is wrapped in
+`except Exception: pass`. If the syllabus request fails (a network error, a 5xx
+response), the set is empty and `prune --delete` goes on and deletes orphaned
+items that the syllabus links to. The docstring of
+`canvas_api.get_syllabus_body` says callers degrade on purpose, which is
+reasonable for the report-only `find-canvas-orphans`, but not for a delete.
+
+Found on 2026-11-10 by reading the code; not reproduced with a test, because
+the behavior is documented as intended.
+
+Likely fix: in `run_prune` (delete and unpublish modes), stop with an error
+when the syllabus cannot be read, and treat only a 404 from
+`show_front_page()` as "no front page".
