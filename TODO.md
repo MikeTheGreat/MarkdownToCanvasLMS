@@ -513,28 +513,20 @@ the "Definition of done" section of its `CLAUDE.md`. What was learned there:
   out, and the extension disconnects when the laptop suspends. Use it as an
   occasional spot check that the user approves each time, not a routine step.
 
-## Angle-bracket URL syntax not handled in some Markdown parsers
+## Angle-bracket URL syntax not handled in the quiz question list
 
 Markdown allows `[text](<url>)` to wrap a URL in angle brackets (typically used
-for filenames that contain spaces). This is handled in `links.py` (link rewriting for `mv` and
-snippet-link rebasing) and `publish.py:extract_local_refs` (reachability
-traversal), but three other
-places that parse raw Markdown link syntax do not strip the brackets and would
-silently fail if a link used this syntax:
+for filenames that contain spaces). `links.py`, `publish.py:extract_local_refs`,
+block snippet expansion (`convert.preprocess_snippets`) and module items
+(`sync._resolve_item_href`) accept it. One parser does not:
 
-- **`convert.py:_SNIPPET_LINK_RE`** — block snippet expansion: `[text](<snippets/foo.md>)` would not be recognized as a snippet ref
-- **`sync.py:_MODULE_LINK_RE`** — module item parsing: `- [Title](<../pages/foo.md>)` would fail to resolve the content file
-- **`quiz.py:_QUIZ_LINK_RE`** — quiz question list: `1. [Q1](<questions/q1.md>)` would fail to find the question file
+- **`quiz.py:_QUIZ_LINK_RE`** — quiz question list: `1. [Q1](<questions/q1.md>)`
+  is not read as a question (the pattern needs the destination to end in `.md`).
+  A percent-encoded path (`questions/my%20q.md`) works.
 
-These are considered negligible risk in practice because those link syntaxes are
-controlled/structured formats that users don't write by hand with angle brackets,
-but they could theoretically be triggered by an editor that auto-inserts `<>` for
-paths with spaces.
-
-Fix pattern: `mv.py:_MD_LINK_RE` and `publish.py:_MD_LINK_RE` +
-`_link_destination` show how to match the destination (anchor on `](`, allow
-quoted titles and balanced parens), strip `<>` and the title, and `unquote`
-percent-encoding such as `%20`.
+This is negligible risk in practice, because question links are not usually
+written by hand with angle brackets, but an editor that inserts `<>` for paths
+with spaces could trigger it.
 
 ## Filesystem watcher for automatic move/rename tracking
 
