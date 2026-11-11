@@ -2192,10 +2192,28 @@ def _phase_front_page(
                     msg = f"set front page failed for '{front_page_path}': {exc}"
                 print(f"  WARNING: {msg}")
                 errors.append(msg)
+                _forget_front_page_section(ctx)
         else:
             msg = f"front_page '{front_page_path}' not found in manifest — sync the page first"
             print(f"  WARNING: {msg}")
             errors.append(msg)
+            _forget_front_page_section(ctx)
+
+
+def _forget_front_page_section(ctx: SyncContext) -> None:
+    """Make the next update set the front page again, after it failed.
+
+    sync_course_settings already recorded the front_page section as applied.
+    Dropping that section's hash (and last_synced, so the settings file is
+    looked at again) makes it a changed section on the next run."""
+    entry = ctx.manifest.get("course_settings/course_settings.toml")
+    if not isinstance(entry, dict):
+        return
+    hashes = entry.get("section_hashes")
+    if isinstance(hashes, dict):
+        hashes.pop("front_page", None)
+    entry.pop("last_synced", None)
+    manifest_lib.flush(ctx.manifest_path, ctx.manifest)
 
 
 def _phase_modules(ctx: SyncContext, force_uploads: bool) -> None:

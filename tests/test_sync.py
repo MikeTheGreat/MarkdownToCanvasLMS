@@ -7204,3 +7204,27 @@ def test_single_target_folder_is_reported_not_raised(
     mock_course.create_page.assert_not_called()
     mock_course.create_quiz.assert_not_called()
     assert "is a folder" in capsys.readouterr().out
+
+
+def test_failed_front_page_is_retried_next_run(mock_course, tmp_path) -> None:
+    """Setting the front page failed (a Canvas error). Nothing in the repo
+    changes, but the next update must try again."""
+    root = _make_front_page_repo(tmp_path)
+    make_current(root)
+    page = _mock_page(111, "home")
+    mock_course.create_page.return_value = page
+    mock_course.get_page.return_value = page
+
+    def edit(wiki_page):
+        if wiki_page.get("front_page"):
+            raise RuntimeError("Canvas is down")
+        return page
+
+    page.edit.side_effect = edit
+
+    assert run_sync(_config(), root) is True
+
+    page.edit.side_effect = None
+    page.edit.reset_mock()
+    assert run_sync(_config(), root) is False
+    _assert_front_page_set(page)
