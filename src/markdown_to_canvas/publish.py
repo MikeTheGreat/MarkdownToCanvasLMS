@@ -260,6 +260,11 @@ def _strip_pandoc_syntax(text: str) -> str:
 CONTENT_DIRS = ["assignments", "discussions", "modules", "pages"]
 
 
+def _describe_path(path: Path, repo: Path) -> str:
+    """The repo-relative path for messages; the file name if outside the repo."""
+    return path.relative_to(repo).as_posix() if path.is_relative_to(repo) else path.name
+
+
 def _published_title(
     md_file: Path, repo: Path, flags: dict[str, bool] | None = None
 ) -> str | None:
@@ -274,7 +279,7 @@ def _published_title(
     frontmatter, body = parse_frontmatter(md_file.read_text())
     title = frontmatter.get("title", md_file.stem)
     expanded, _ = expand_frontmatter_snippets(frontmatter, body, md_file, repo / "snippets")
-    source_desc = md_file.relative_to(repo).as_posix() if md_file.is_relative_to(repo) else md_file.name
+    source_desc = _describe_path(md_file, repo)
     if resolve_published_if(expanded, flags or {}, source_desc, quiet=True) is not True:
         return None
     return title
@@ -519,7 +524,7 @@ def stage_content_markdown(
     frontmatter, body = parse_frontmatter(md_path.read_text())
     frontmatter, body = expand_frontmatter_snippets(frontmatter, body, md_path, repo / "snippets")
     if flags is not None:
-        source_desc = md_path.relative_to(repo).as_posix() if md_path.is_relative_to(repo) else md_path.name
+        source_desc = _describe_path(md_path, repo)
         body = apply_conditionals(body, flags, source_desc, errors)
         if body is None:
             return None
@@ -527,7 +532,7 @@ def stage_content_markdown(
         body, md_path, repo / "snippets", errors, flags=flags, course_id=course_id
     )
     if dates is not None:
-        rel = md_path.relative_to(repo).as_posix() if md_path.is_relative_to(repo) else md_path.name
+        rel = _describe_path(md_path, repo)
         own = date_placeholders.own_entry(
             infer_canvas_type(rel), frontmatter.get("title", md_path.stem)
         )
@@ -617,7 +622,7 @@ def render_module_overview(
     # Only for the body: the PASTE_SNIPPET_INTO_FRONTMATTER lines must not
     # reach preprocess_snippets, which would paste the snippet's YAML.
     _, body = expand_frontmatter_snippets(frontmatter, body, module_md, repo / "snippets")
-    source_desc = module_md.relative_to(repo).as_posix() if module_md.is_relative_to(repo) else module_md.name
+    source_desc = _describe_path(module_md, repo)
     if flags is not None:
         body = apply_conditionals(body, flags, source_desc, errors)
         if body is None:
