@@ -470,6 +470,8 @@ Paths passed to `-t` and `-s` are resolved as follows:
 - Absolute paths: used directly, then made relative to `COURSE_DIR`
 - Relative paths: resolved relative to the current working directory, then made relative to `COURSE_DIR`
 
+A target must be a file that is uploaded on its own. `_process()` in `run_targeted_sync` handles the others: any file inside `quizzes/<name>/` (a question file, for example) syncs the quiz `quizzes/<name>/<name>.md`, because a quiz syncs as one unit; a folder, a file in `snippets/` or `question_banks/`, and a file that is not `.md` in a content folder print `cannot be targeted` (or `is a folder`) and are skipped. Before this check a question file was uploaded as a new quiz, a snippet or a `.txt` file as a new page, and a folder raised `IsADirectoryError`.
+
 Paths that resolve outside the repo root print a warning and are skipped.
 
 ### Sync modes: real, `--noop`, `--check-as-new-course`

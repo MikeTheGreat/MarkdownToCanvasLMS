@@ -4382,6 +4382,12 @@ def run_targeted_sync(
     def _process(local_key: str) -> None:
         file_path = repo_path / local_key
         folder = local_key.split("/")[0]
+        if file_path.is_dir():
+            print(
+                f"  WARNING: {local_key}: is a folder; -t/-s take files. Name "
+                "the files in it, or run a full update"
+            )
+            return
         if folder == "course_settings":
             if file_path.name in ("course_settings.toml", "rubrics.toml"):
                 _sync_settings_once()
@@ -4446,8 +4452,29 @@ def run_targeted_sync(
             if had_module_warnings:
                 errors.append(f"module {file_path.name}: some items could not be added")
         elif folder == "quizzes":
-            quiz_folder = file_path.parent
-            _sync_quiz(ctx, quiz_folder, file_path)
+            # A quiz syncs as one unit: any file in quizzes/<name>/ (a question
+            # file, for example) stands for the quiz file <name>/<name>.md.
+            parts = local_key.split("/")
+            quiz_folder = repo_path / "quizzes" / parts[1]
+            quiz_md = quiz_folder / f"{parts[1]}.md"
+            if len(parts) < 3 or not quiz_md.is_file():
+                print(
+                    f"  WARNING: {local_key}: cannot be targeted with -t/-s; it "
+                    "is not in a quiz folder that has a quiz file "
+                    "(quizzes/<name>/<name>.md)"
+                )
+                return
+            _sync_quiz(ctx, quiz_folder, quiz_md)
+        elif folder in ("snippets", "question_banks") or file_path.suffix != ".md":
+            # Not a Canvas item of its own. Without this check the file would
+            # be uploaded as a page.
+            if folder == "snippets":
+                why = "a snippet is uploaded only as part of a file that includes it"
+            elif folder == "question_banks":
+                why = "question banks are checked during a full update"
+            else:
+                why = "only .md files in a content folder are uploaded"
+            print(f"  WARNING: {local_key}: cannot be targeted with -t/-s; {why}")
         else:
             _sync_content_file(ctx, file_path)
 

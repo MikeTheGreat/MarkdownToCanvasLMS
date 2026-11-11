@@ -921,6 +921,14 @@ markdown-to-canvas update . -s pages/syllabus.md
 markdown-to-canvas update . -s assignments/week1.md,discussions/week1-intro.md
 ```
 
+### What you can name as a target
+
+A target is a file: a page, assignment, discussion, announcement, module, asset
+or quiz file, or one of `course_settings.toml`, `rubrics.toml`, `syllabus.md`
+and `module_order.toml`. A file inside a quiz folder (a question file) syncs
+that quiz. A folder, a snippet, a question bank and a non-`.md` file in a
+content folder are skipped with a warning.
+
 ### Combining `-t` and `-s`
 
 `-t` runs first (full BFS). `-s` runs after, independently. If `-t` already uploaded a file and updated its manifest timestamp, `-s` will skip it automatically via the timestamp check — no special coordination needed.

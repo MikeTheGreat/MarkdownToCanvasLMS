@@ -7133,3 +7133,74 @@ def test_folder_named_like_a_markdown_file_is_not_content(
 
     assert run_sync(_config(), root) is False
     mock_course.create_page.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# -t / -s targets that are not a content file of their own
+# ---------------------------------------------------------------------------
+
+
+def _targeted(root: Path, target: str) -> bool:
+    return run_targeted_sync(
+        _config(), root, recursive_targets=[], single_targets=[str(root / target)]
+    )
+
+
+def test_single_target_question_file_syncs_its_quiz(mock_course, mocker, tmp_path) -> None:
+    """A question file belongs to its quiz; targeting it must sync that quiz,
+    not create a quiz from the question file."""
+    mocker.patch("markdown_to_canvas.manifest.flush")
+    root = _quiz_course_root(tmp_path)
+    make_current(root)
+    quiz = _mock_quiz(12345)
+    mock_course.create_quiz.return_value = quiz
+    mock_course.get_quiz.return_value = quiz
+    quiz.create_question.side_effect = [_mock_quiz_question(i) for i in [101, 102]]
+
+    _targeted(root, "quizzes/a-quiz/questions/explain-something.md")
+
+    mock_course.create_quiz.assert_called_once()
+    assert mock_course.create_quiz.call_args[1]["quiz"]["title"] == "A Quiz"
+    assert quiz.create_question.call_count == 2
+
+
+@pytest.mark.parametrize(
+    "target, content",
+    [
+        ("snippets/s.md", "snippet text\n"),
+        ("pages/notes.txt", "plain text\n"),
+        ("question_banks/b/b.toml", 'bank_title = "B"\n'),
+        ("question_banks/b/questions/x.md", "---\ntitle: X\n---\nText\n"),
+    ],
+)
+def test_single_target_that_is_not_content_is_not_uploaded(
+    mock_course, mocker, tmp_path, capsys, target, content
+) -> None:
+    mocker.patch("markdown_to_canvas.manifest.flush")
+    root = tmp_path / "course"
+    (root / target).parent.mkdir(parents=True)
+    (root / target).write_text(content)
+    make_current(root)
+
+    _targeted(root, target)
+
+    mock_course.create_page.assert_not_called()
+    mock_course.create_quiz.assert_not_called()
+    assert f"{target}: cannot be targeted" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("target", ["pages", "quizzes/a-quiz"])
+def test_single_target_folder_is_reported_not_raised(
+    mock_course, mocker, tmp_path, capsys, target
+) -> None:
+    mocker.patch("markdown_to_canvas.manifest.flush")
+    root = _quiz_course_root(tmp_path)
+    (root / "pages").mkdir()
+    (root / "pages" / "a.md").write_text("---\ntitle: A\n---\nBody\n")
+    make_current(root)
+
+    _targeted(root, target)
+
+    mock_course.create_page.assert_not_called()
+    mock_course.create_quiz.assert_not_called()
+    assert "is a folder" in capsys.readouterr().out
