@@ -938,6 +938,25 @@ def _resolve_assignment_group_id(
     return resolved
 
 
+def _resolve_assignment_group_in(
+    params: dict[str, Any],
+    assignment_group_ids: dict[str, int] | None,
+    local_key: str,
+    errors: list[str] | None,
+) -> None:
+    """Replace ``params["assignment_group_id"]`` (if present) with its numeric
+    Canvas ID, or remove the key when the name is unknown (already warned)."""
+    if "assignment_group_id" not in params:
+        return
+    resolved = _resolve_assignment_group_id(
+        params["assignment_group_id"], assignment_group_ids, local_key, errors
+    )
+    if resolved is None:
+        del params["assignment_group_id"]
+    else:
+        params["assignment_group_id"] = resolved
+
+
 def _create_group_category(ctx: SyncContext, name: str) -> int | None:
     """Create the listed group set/group category ``name`` on Canvas.
 
@@ -3033,14 +3052,7 @@ def _upload_assignment(
         extra.update(
             _resolve_date_overrides(override, canvas_id, local_key, errors)
         )
-    if "assignment_group_id" in extra:
-        resolved = _resolve_assignment_group_id(
-            extra["assignment_group_id"], assignment_group_ids, local_key, errors
-        )
-        if resolved is None:
-            del extra["assignment_group_id"]
-        else:
-            extra["assignment_group_id"] = resolved
+    _resolve_assignment_group_in(extra, assignment_group_ids, local_key, errors)
     _validate_annotatable_attachment(ctx, frontmatter, local_key, extra)
     if "group_category_id" in extra:
         resolved_gc = _resolve_group_category_id(ctx, extra["group_category_id"], local_key)
@@ -3166,17 +3178,7 @@ def _upload_discussion(
         grading_params.update(
             _resolve_date_overrides(override, canvas_id, local_key, errors)
         )
-    if "assignment_group_id" in grading_params:
-        resolved = _resolve_assignment_group_id(
-            grading_params["assignment_group_id"],
-            assignment_group_ids,
-            local_key,
-            errors,
-        )
-        if resolved is None:
-            del grading_params["assignment_group_id"]
-        else:
-            grading_params["assignment_group_id"] = resolved
+    _resolve_assignment_group_in(grading_params, assignment_group_ids, local_key, errors)
     if grading_params:
         extra["assignment"] = grading_params
     if "group_category_id" in frontmatter:
@@ -3839,6 +3841,15 @@ def _sync_module(
     return had_warnings
 
 
+def _quiz_files(quiz_md: Path, questions_dir: Path) -> list[Path]:
+    """The quiz file and every question file in its questions/ folder (all of
+    them, not only the ones the quiz lists): a quiz syncs as one unit."""
+    files: list[Path] = [quiz_md]
+    if questions_dir.exists():
+        files.extend(questions_dir.glob("*.md"))
+    return files
+
+
 def _quiz_needs_sync(
     quiz_md: Path,
     questions_dir: Path,
@@ -3862,9 +3873,7 @@ def _quiz_needs_sync(
     if entry is None or "last_synced" not in entry:
         return True
     last_synced = datetime.fromisoformat(entry["last_synced"])
-    all_files: list[Path] = [quiz_md]
-    if questions_dir.exists():
-        all_files.extend(questions_dir.glob("*.md"))
+    all_files = _quiz_files(quiz_md, questions_dir)
     for f in all_files:
         mtime = datetime.fromtimestamp(f.stat().st_mtime, tz=timezone.utc)
         if mtime > last_synced:
@@ -3920,9 +3929,7 @@ def _sync_quiz(ctx: SyncContext, quiz_folder: Path, quiz_md: Path) -> None:
         return
 
     if not force_overwrite:
-        all_files: list[Path] = [quiz_md]
-        if questions_dir.exists():
-            all_files.extend(questions_dir.glob("*.md"))
+        all_files = _quiz_files(quiz_md, questions_dir)
         local_max_mtime = _effective_mtime(all_files, snippets_dir)
         if _canvas_is_newer(
             course, local_key, local_max_mtime, manifest, newer_on_canvas,
@@ -3976,14 +3983,7 @@ def _sync_quiz(ctx: SyncContext, quiz_folder: Path, quiz_md: Path) -> None:
     ):
         if key in frontmatter:
             quiz_kwargs[key] = frontmatter[key]
-    if "assignment_group_id" in quiz_kwargs:
-        resolved = _resolve_assignment_group_id(
-            quiz_kwargs["assignment_group_id"], assignment_group_ids, local_key, errors
-        )
-        if resolved is None:
-            del quiz_kwargs["assignment_group_id"]
-        else:
-            quiz_kwargs["assignment_group_id"] = resolved
+    _resolve_assignment_group_in(quiz_kwargs, assignment_group_ids, local_key, errors)
     _stub_creator = _make_stub_creator(
         course, manifest, manifest_path, "referenced from quiz",
         repo_root=repo_root, api=ctx.api,
@@ -4089,9 +4089,7 @@ def _sync_quiz(ctx: SyncContext, quiz_folder: Path, quiz_md: Path) -> None:
     # flags_used spans the quiz .md and every question file (globbed, not just
     # the ones currently listed) — the quiz syncs as one unit, and a question
     # excluded by a false flag must still make the quiz stale when it flips.
-    quiz_files: list[Path] = [quiz_md]
-    if questions_dir.exists():
-        quiz_files.extend(questions_dir.glob("*.md"))
+    quiz_files = _quiz_files(quiz_md, questions_dir)
     extra.update(_tracking(_flags_used_for(quiz_files, snippets_dir, ctx.flags), dates_used))
     if override is not None and not result.get("date_warning"):
         extra["resolved_dates"] = resolve_dates_symbolic(override)
