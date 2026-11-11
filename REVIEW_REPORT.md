@@ -123,6 +123,14 @@ Smaller observations, not in BUGS.md:
 - `mv.compute_file_updates` rewrites links in every `*.md` under the repo root,
   including ignored folders (verified by reading the code). (guess: harmless
   unless an ignored folder holds unrelated Markdown.)
+- The `TODO` comment in `sync._get_file_refs` (the `quizzes` branch) says that
+  `_sync_quiz` never rewrites links in quiz descriptions and question text.
+  `_sync_quiz` does call `rewrite_links` on both (verified), so that half of
+  the comment is stale. The other half is still true: `-t` does not follow
+  links out of a quiz.
+- `dashboard_image file not found` in `sync_course_settings` is printed but not
+  added to the error list, and the section is recorded as applied (verified by
+  reading the code), so the message shows once.
 - The comment in `sync._make_stub_creator` says "The asset phase runs after the
   syllabus and content phases". `run_sync` runs assets before content
   (verified); only the syllabus runs before assets. The comment is stale.
