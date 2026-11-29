@@ -272,6 +272,92 @@ flushes only when `manifest_path` is set) and a move still stops the run.
 export and writes no manifest, and `publish` never contacts Canvas or reads a
 manifest, so neither can create a duplicate this way.
 
+### Canvas URL comments (`url_comments.py`)
+
+The last step of a real `update` writes `    # URL for <label>: <url>` into the
+frontmatter of each tracked Markdown file (README "Canvas URLs in your files").
+
+- **Label.** `cli._url_label` calls `course_registry.keys_for(repo, config)`:
+  every non-group `[courses]` entry whose resolved directory and resolved config
+  (an entry without `config` stands for `course_settings/canvas.toml`) equal the
+  run's. Unparseable entries and a missing or bad registry give no keys, because
+  this must never stop a run. The key the run was started with (a group member's
+  key, or the `COURSE_DIR` string) wins when it is among the matches; otherwise
+  exactly one match is used. Zero or several give `url_label=None` and a
+  `url_label_note`, printed once as `NOTICE:` by the pass. `run_sync` and
+  `run_targeted_sync` take both as keyword arguments; a library caller that
+  passes neither gets no lines and no notice.
+- **Setting.** `url_comments.load_setting` reads the top-level
+  `record_canvas_urls` (default true; a non-boolean is a `ValueError`, raised
+  before the unrecorded-move check in `run_sync` and right after the repo-format
+  check in `run_targeted_sync`). The key is in `_NON_METADATA_SETTINGS_KEYS`, so
+  it is never hashed or sent as course metadata.
+- **The pass** (`url_comments.record_urls`) runs only in `mode == "real"`, at the
+  end of `run_sync` (also on the early return after `_phase_content` fails, and
+  after runs that collected errors: the URL is valid whenever the manifest has
+  the id) and at the end of `run_targeted_sync` with `only_keys` = the keys
+  `_process` saw (a quiz targeted through one of its files adds its main
+  `.md`). It walks the manifest, not the upload results, so it backfills files
+  synced by older versions. Entry filter: not reserved; `canvas_type` in
+  `URL_TYPES` (page, assignment, discussion, announcement, quiz, module,
+  syllabus); key ends in `.md` and is not under a quiz or bank `questions/`
+  folder; file exists; not `matcher.is_excluded`. `entry_url` is
+  `config.base_url` + `link_rewrite.canvas_content_url` (pages need
+  `canvas_url`, the rest a positive int `canvas_id`, so dry-run negative ids
+  never qualify), and `/courses/<id>/assignments/syllabus` for the syllabus
+  entry (whose `canvas_id` is the course id).
+- **Text edit** (`set_url_line`, pure). The frontmatter is split with
+  `markdown_cleanup.split_frontmatter_raw` (the same `---\n` / `\n---\n` rule as
+  `convert.parse_frontmatter`). `URL_LINE_RE` (`#`, any spacing, `URL for `,
+  label, `: `, an `http(s)://` value) marks the tool's lines; anything else is
+  never touched. `_title_first_layout` builds the layout the user asked for
+  (2026-11-29): the `title:` block (`_title_block`: a column-0 `title:` line,
+  plus the indented/blank lines after it when the value is empty or a block
+  scalar), then the "placed" URL lines (the run directly after `---`, which is
+  where the first version put them, plus the run directly after the title),
+  with each line for the run's label updated and a new line added at its
+  natural-sort position (`label_sort_key`: digit runs before text), then every
+  other line in its original order. It returns None when URL lines exist only
+  elsewhere (the user moved them). The result is kept only if
+  `yaml.safe_load` gives the same data before and after (`_same_data`);
+  otherwise, or on None, `_in_place_layout` is used: lines for the label are
+  updated where they are, or the new line joins the first group of URL lines,
+  or goes directly after `---`. The parse check matters for a block-scalar
+  title, where an indented comment after the scalar would join its text, and
+  for a quoted title that runs over several lines (only its first line would
+  move). Directly after `---` is always safe. A file without frontmatter gets
+  `---\n<line>\n---\n` prepended (a comment-only block parses to `{}`). It
+  returns None (warning, not a run error) for text that starts with `---` but
+  does not split (including the BUGS.md case of no newline after the closing
+  `---`), text with `\r\n`, or a leading BOM, so no file ever gets a second
+  block or mixed line endings. Undecodable files are skipped the same way.
+  Checked read-only on the OL3 College 101 repo (107 files written by the first
+  version): 106 reorder to title-first with equal parsed data; the one with a
+  two-line quoted title keeps its line above the title.
+- **mtime.** `write_preserving_mtime` compares `st_mtime_ns` with the value read
+  at the start of the file's step (skip if it changed), writes the bytes, and
+  `os.utime`s the old atime/mtime back. This, rather than bumping `last_synced`,
+  is what keeps the sections independent: a section's manifest saw the file as
+  current iff `mtime <= last_synced`, and the old mtime keeps that true for every
+  manifest of the repo, while a file edited after some section's sync stays
+  stale for it. Bumping only this section's `last_synced` (the first idea) makes
+  every other section re-upload the file, and two sections then keep forcing
+  each other to re-upload it (once per new file or URL change; a re-upload of a
+  published classic quiz can need "Save It Now"). Editors still notice the
+  change through the size and inotify, and git through ctime, which `utime`
+  cannot reset.
+- **Verified live** on the sandbox course (2026-11-29): a run with a registered
+  key wrote lines into all 12 tracked files (pages, assignments, discussions,
+  quiz, module, syllabus) and the next run uploaded and wrote nothing. Each
+  URL was then opened in Chrome and showed the right item:
+  `/courses/<id>/assignments/syllabus` is the syllabus page (title "Syllabus for
+  <course>", body as uploaded), and the modules page has an `<a
+  id="module_<id>">` element, so `#module_<id>` jumps to that module. A
+  same-origin `fetch()` of an assignment URL without `Accept: text/html` gets
+  a 400 from Canvas; with that header, or in the address bar, it is 200.
+- No manifest or repo-format change: the lines are YAML comments (no parsed
+  value changes) and `record_canvas_urls` is optional.
+
 ### Course-directory resolution
 
 Every command that acts on an existing course takes `COURSE_DIR` and resolves it the same
@@ -1582,8 +1668,8 @@ not under `--noop`), so a copy happens in full or not at all. Returning `False`
 - Files matched by the source `.canvasignore` — directly or through an ignored
   parent directory — are skipped and listed.
 
-**Classification** (`_Planner.classify`): `new`, `identical` (byte compare;
-skipped), `conflict`, or `snippet-kept`. A snippet that was pulled in as a
+**Classification** (`_Planner.classify`): `new`, `identical` (byte compare,
+`.md` files after `url_comments.strip_url_lines` on both sides; skipped), `conflict`, or `snippet-kept`. A snippet that was pulled in as a
 dependency (not named on the command line) and differs in the destination is
 kept as the destination's, even with `--overwrite` — course-specific snippets
 such as `CANVAS_COURSE_ID` must not be replaced. A snippet named as SRC follows
@@ -1629,9 +1715,12 @@ destination's `due_dates` with a compatible `type` (`_warn_unresolvable_placehol
 one warning per item/type pair per file; placeholders without `item=` are
 covered by the own-entry warning).
 
-**Fresh mtimes.** Files are written with `shutil.copyfile`, not `copy2`. With
-`copy2` an overwritten destination file could keep a source mtime older than its
-own manifest `last_synced`, and `update` would never upload it.
+**Fresh mtimes.** Files are written with `shutil.copyfile` (`.md` files with
+`write_bytes` of the source minus its Canvas URL comment lines, `_comparable`),
+not `copy2`. With `copy2` an overwritten destination file could keep a source
+mtime older than its own manifest `last_synced`, and `update` would never upload
+it. The URL lines are dropped because they name the source course; the
+source-course URL warning scans the stripped text for the same reason.
 
 None of the other core subcommands (`update`, `import`, `mv`, `publish`) changed
 for `cp`: it only writes files `update` already reads, and the rest act on one
@@ -2157,7 +2246,7 @@ The following sections are handled separately from the flat `course.update()` ca
   **A title match is verified before use.** `_scheme_differences()` compares the live standard against `data` — band count, names, cutoffs (normalized to fractions, so a .toml on either scale compares correctly), and `points_based`/`scaling_factor` when the .toml sets them. On any difference **nothing is changed**: `sync_grading_standards()` returns `standard_id=None` (suppressing the change even for standards that *did* match, since repointing the course at a different standard is itself a silent grade change) plus a `mismatches` list. `sync_course_settings()` prints those, skips `_section_done("grading_standards")`, *and* appends to `section_failures`. Both are required for the error to persist: the missing section hash re-runs the section, and the missing `last_synced` is what makes `needs_sync()` re-examine the file at all when its mtime hasn't changed. The result is an error that repeats every `update` until the instructor reconciles .toml and Canvas — deliberate, because a scheme mismatch silently changes letter grades.
 
   Note that a standard whose title matches and whose scheme *agrees* is reused as-is, never rewritten — fixing a bad scheme means editing or deleting it on Canvas.
-- `[[assignment_groups]]` — each entry created or updated via `course.create_assignment_group()` / `ag.edit()`, matched by name; processed in `position` order. Both calls must pass **flat top-level params** (`name`, `position`, `group_weight`, `rules`): Canvas's assignment-group endpoints `params.permit` only those names and silently drop anything nested under `assignment_group[...]` (unlike most other Canvas endpoints, which expect the nested form). Per-group `group_weight` values only take effect (and only display on the Assignments page) when the course-level `apply_assignment_group_weights` flag is on, so `update_course_metadata()` sets that flag in the `course.update()` call: `group_weighting_scheme = "percent"` (the Canvas IMSCC export name, round-tripped by the importer) maps to `true`, any other value to `false`, and when the key is absent the flag is inferred as `true` if any group has a `group_weight`. When neither the key nor any weight is present the flag is not sent, leaving the course's existing setting alone. **Drop rules deferral:** a group's `rules` (`drop_lowest`/`drop_highest`) are validated by Canvas against the *current* number of assignments in the group ("Drop rules cannot be higher than the number of assignments"). Because course settings are applied in phase 0 — before any assignments exist — a fresh course would reject every drop rule. So `sync_assignment_groups()` catches that specific `BadRequest`, creates/updates the group **without** the rules (warning `Deferring drop rules for assignment group …`), and returns the affected group names; `run_sync()` then re-applies them via `capi.apply_assignment_group_rules()` after the content and quiz phases (phase 2.65), once the groups contain their assignments. A group that still lacks enough assignments at that point is warned about, not fatal.
+- `[[assignment_groups]]` — each entry created or updated via `course.create_assignment_group()` / `ag.edit()`, matched by name; processed in `position` order. Both calls must pass **flat top-level params** (`name`, `position`, `group_weight`, `rules`): Canvas's assignment-group endpoints `params.permit` only those names and silently drop anything nested under `assignment_group[...]` (unlike most other Canvas endpoints, which expect the nested form). Per-group `group_weight` values only take effect (and only display on the Assignments page) when the course-level `apply_assignment_group_weights` flag is on, so `update_course_metadata()` sets that flag in the `course.update()` call: `group_weighting_scheme = "percent"` (the Canvas IMSCC export name, round-tripped by the importer) maps to `true`, any other value to `false`, and when the key is absent the flag is inferred as `true` if any group has a `group_weight`. When neither the key nor any weight is present the flag is not sent, leaving the course's existing setting alone. **Drop rules deferral:** a group's `rules` (`drop_lowest`/`drop_highest`) are validated by Canvas against the *current* number of assignments in the group ("Drop rules cannot be higher than the number of assignments"). Because course settings are applied in phase 0 — before any assignments exist — a fresh course would reject every drop rule. So `sync_assignment_groups()` catches that specific `BadRequest`, creates/updates the group **without** the rules (warning `Deferring drop rules for assignment group …`), and returns the affected group names; `run_sync()` then re-applies them via `capi.apply_assignment_group_rules()` after the content and quiz phases (phase 2.65), once the groups contain their assignments. A group that still lacks enough assignments at that point is warned about, not fatal. While rules are deferred, the `assignment_groups` section hash is **not** recorded and the settings entry gets no `last_synced`: `sync_course_settings()` returns a `DeferredAgRules` (names, the pending section hash, and whether every other section succeeded), and `finish_deferred_ag_rules()` (called by both `run_sync()` and the `-t`/`-s` path) records the hash — and `last_synced`, if no other section failed — only when `apply_assignment_group_rules()` reports no failures. A rejected re-apply, or a run that stops before phase 2.65, therefore leaves the section stale, and the next run sends the groups and their rules again. (Before this, the hash was recorded in phase 0, so a failed re-apply was never retried and the rules silently never reached Canvas.)
 - `[late_policy]` — applied via `PATCH /api/v1/courses/:id/late_policy` (raw requester call, not wrapped in `canvasapi`). This genuinely is a REST resource, so it stays REST.
 - `[default_post_policy]` — applied via the **GraphQL** `setCoursePostPolicy` mutation (`POST /api/graphql`), issued through the shared requester (`canvas_api.graphql()` / `update_post_policy()`). Post policies are GraphQL-only in Canvas; the former `PUT /api/v1/courses/:id/post_policies` REST route does not exist and returned 404.
 - `tab_configuration` — controls the **course-navigation sidebar** (the left-hand "Assignments", "Modules", … links). An inline array, one entry per tab, in display order. Each entry is applied via `tab.update(position=…, hidden=…)` against `course.get_tabs()`; `hidden` defaults to false. Positions are assigned in list order **starting at 2**, because Canvas pins **Home** at position 1 and rejects any other tab placed there (`"That tab location is invalid"`).

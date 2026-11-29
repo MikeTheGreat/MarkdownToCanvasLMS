@@ -112,8 +112,8 @@ class DryRunCanvas:
         # No drop rules to defer: apply_assignment_group_rules is a no-op here.
         return []
 
-    def apply_assignment_group_rules(self, course, groups, names=None) -> None:
-        pass
+    def apply_assignment_group_rules(self, course, groups, names=None) -> list[str]:
+        return []
 
     def create_group_category(self, course, name: str) -> int:
         new_id = self._new_id()

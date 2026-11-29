@@ -72,6 +72,7 @@ This tool, markdown-to-canvas, attempts to replicate that experience.
     - [Full sync (default)](#full-sync-default)
     - [Typical full-sync workflow](#typical-full-sync-workflow)
     - [Files moved without `mv`](#files-moved-without-mv)
+  - [Canvas URLs in your files](#canvas-urls-in-your-files)
   - [Seeing what `update` would do (`--noop`)](#seeing-what-update-would-do---noop)
   - [Checking a course before deploying (`--check-as-new-course`)](#checking-a-course-before-deploying---check-as-new-course)
     - [Checking pinned content (`--ignore-pinned-resources`)](#checking-pinned-content---ignore-pinned-resources)
@@ -761,6 +762,66 @@ Canvas will not unpublish an assignment that has submissions.
 
 `--check-as-new-course` does not run this check, because it ignores the
 manifest. `--noop` runs it and stops the same way.
+
+---
+
+## Canvas URLs in your files
+
+At the end of each run, `update` writes the address of each item's Canvas page
+into the item's Markdown file, as a comment at the top of the frontmatter. Each
+course section gets its own line, labelled with its key in the
+[course registry](#naming-a-course-course_dir-the-registry-and-terms):
+
+```yaml
+---
+title: Week 1
+    # URL for OL3: https://canvas.example.edu/courses/111/pages/week-1
+    # URL for OL4: https://canvas.example.edu/courses/222/pages/week-1
+published: true
+---
+```
+
+* **Which files.** Pages (the front page too), assignments, discussions,
+  announcements that have been posted, the main `.md` file of each quiz, module
+  files and `course_settings/syllabus.md`. Not assets, snippets, quiz question
+  files, question banks (the tool never uploads them, so it has no address for
+  them), or files that `.canvasignore` excludes. A file with no frontmatter gets
+  a frontmatter block that holds only the line.
+* **Which runs.** A full `update` writes the line for every file it has a Canvas
+  item for, including files it did not upload in this run, so existing courses
+  get their lines on the next `update`. Expect one large git diff the first
+  time. `update -t` / `-s` writes lines only for the files it processed.
+  `--noop` and `--check-as-new-course` write nothing.
+* **No extra uploads.** When the tool adds or changes a line, it puts the file's
+  modification time back to what it was. So the line does not make the file
+  look changed to this section's manifest or to any other section's manifest.
+  A file you really edited stays changed and is uploaded as usual.
+* **The label** is the registry key whose directory and config file are the
+  ones this run uses. It does not matter whether you gave the key, a path, or
+  nothing (walk-up): `gg update` inside a registered course still finds its
+  key. An entry without `config` stands for `course_settings/canvas.toml`.
+  When no key matches (or several do and you did not name one), no lines are
+  written and a `NOTICE:` says how to register the course.
+* **Placement.** The frontmatter is laid out as `title:` first (moved there if
+  it is elsewhere), then the URL lines sorted by label (`OL3` before `OL4`
+  before `OL10`), then every other line in its original order. Without a
+  `title:`, the URL lines come first. URL lines written above `title:` by an
+  earlier version are moved below it on the next `update`. A group of URL lines
+  you moved elsewhere in the frontmatter stays there; only the addresses are
+  updated, and a new section's line joins that group. A title that cannot be
+  moved without changing its value (a block scalar such as `title: >`, or a
+  quoted title that runs over two lines) stays where it is, and the URL lines go
+  directly after the opening `---`. Lines for other labels, including old
+  sections, are never removed; delete them by hand when you no longer want them.
+* **Skipped files.** A file whose frontmatter cannot be changed safely (no
+  closing `---` line followed by a newline, Windows line endings, a byte-order
+  mark, or not UTF-8) gets a `WARNING:` and no line. This does not fail the run.
+* **Turning it off.** Put `record_canvas_urls = false` at the top level of
+  `course_settings/course_settings.toml` (above the first `[section]`). The
+  default is `true`.
+
+The tool never reads these lines. [`cp`](#copying-content-between-courses-cp)
+removes them from the files it copies, because they point at the source course.
 
 ---
 
@@ -1534,7 +1595,10 @@ manifest").
 
 **Files that already exist in the destination.** `cp` works out the whole copy
 before writing anything. A file that is byte-identical in the destination is
-skipped. If any file exists with *different* content, `cp` lists every such file
+skipped. Markdown files are compared without their
+[Canvas URL lines](#canvas-urls-in-your-files), which `cp` never copies: a copied
+file loses them (and a frontmatter block that held nothing else), and a file
+that differs from the destination's only in those lines counts as identical. If any file exists with *different* content, `cp` lists every such file
 and copies **nothing**; re-run with `--overwrite` to replace them. The exception
 is snippets: when a snippet that was pulled in as a dependency already exists in
 the destination, the destination's version is kept, even with `--overwrite`, and

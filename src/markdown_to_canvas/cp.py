@@ -35,6 +35,7 @@ from .local_orphans import _quiet, collect_local_refs
 from .quiz import split_quiz_body
 from . import checkpoints as checkpoints_lib
 from .sync import is_virtual_entry, load_course_flags, load_due_dates
+from .url_comments import strip_url_lines
 
 # Top-level folders that are not plain content folders. Anything else at the
 # repo root holds content (.md files that become Canvas items).
@@ -315,7 +316,7 @@ class _Planner:
                 status = NEW
             elif dest_path.is_dir():
                 raise CpError(f"{rel}: the destination has a directory at this path")
-            elif dest_path.read_bytes() == (self.src / rel).read_bytes():
+            elif _comparable(dest_path, rel) == _comparable(self.src / rel, rel):
                 status = IDENTICAL
             elif rel.startswith("snippets/") and not self.selected[rel]:
                 status = SNIPPET_KEPT
@@ -691,7 +692,10 @@ def _plan_warnings(planner: _Planner) -> None:
         _warn_unresolvable_placeholders(planner, rel, path, text, dest_due_dates)
 
         if course_ids:
-            found = sorted({m.group(1) for m in _COURSE_URL_RE.finditer(text)} & course_ids)
+            # The Canvas URL comments name the source course on purpose; cp
+            # removes them, so they are not worth a warning.
+            body = strip_url_lines(text)
+            found = sorted({m.group(1) for m in _COURSE_URL_RE.finditer(body)} & course_ids)
             if found:
                 plan.warnings.append(
                     f"{rel}: contains absolute Canvas URL(s) to the source course "
@@ -814,16 +818,35 @@ def _print_plan(plan: CopyPlan, noop: bool, verbose: bool, overwrite: bool) -> N
             print(f"  WARNING: {w}")
 
 
+def _comparable(path: Path, rel: str) -> bytes:
+    """The bytes cp writes for ``path``, and compares with the destination:
+    a Markdown file without its Canvas URL comment lines (url_comments.py),
+    any other file as it is."""
+    data = path.read_bytes()
+    if not rel.endswith(".md"):
+        return data
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return data
+    return strip_url_lines(text).encode("utf-8")
+
+
 def _write(plan: CopyPlan, overwrite: bool) -> int:
     count = 0
     for action in plan.files:
         if action.status == NEW or (action.status == CONFLICT and overwrite):
             target = plan.dest_root / action.rel
             target.parent.mkdir(parents=True, exist_ok=True)
-            # copyfile, not copy2: the copy must get a fresh mtime so `update`
-            # sees it as changed even if the destination synced this path later
-            # than the source file was last edited.
-            shutil.copyfile(plan.src_root / action.rel, target)
+            # copyfile / write_bytes, not copy2: the copy must get a fresh
+            # mtime so `update` sees it as changed even if the destination
+            # synced this path later than the source file was last edited.
+            # Markdown loses its Canvas URL comments: they name the source course.
+            src = plan.src_root / action.rel
+            if action.rel.endswith(".md"):
+                target.write_bytes(_comparable(src, action.rel))
+            else:
+                shutil.copyfile(src, target)
             count += 1
     if plan.rubrics_text is not None:
         path = plan.dest_root / _RUBRICS_KEY

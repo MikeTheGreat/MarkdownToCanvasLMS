@@ -350,6 +350,37 @@ def resolve_courses(arg: str) -> list[ResolvedCourse]:
     return [_group_member(arg, courses, element) for element in entry]
 
 
+def keys_for(course_dir: Path, config_path: Path) -> list[str]:
+    """Every registered (non-group) key for this course directory and config.
+
+    An entry without ``config`` stands for ``course_settings/canvas.toml``.
+    Paths are compared after ``resolve()``. Entries that cannot be parsed are
+    skipped, and a missing or bad registry gives no keys: this lookup only
+    chooses a label for Canvas URL comments and must never stop a run.
+    """
+    try:
+        courses = _read_courses()
+    except (RegistryError, OSError):
+        return []
+    if not courses:
+        return []
+    want_dir = course_dir.resolve()
+    want_config = config_path.resolve()
+    found: list[str] = []
+    for key, raw in courses.items():
+        if isinstance(raw, list):
+            continue
+        try:
+            entry_dir, config = _parse_entry(key, raw)
+        except RegistryError:
+            continue
+        entry_dir = entry_dir.resolve()
+        entry_config = entry_dir / (config or Path("course_settings") / "canvas.toml")
+        if entry_dir == want_dir and entry_config.resolve() == want_config:
+            found.append(key)
+    return found
+
+
 def resolve_config(arg: str) -> Path:
     """Turn a --config value into a canvas.toml path.
 

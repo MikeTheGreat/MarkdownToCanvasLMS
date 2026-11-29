@@ -1,4 +1,5 @@
 ---
+    # URL for sandbox: https://cascadia.instructure.com/courses/2758791/pages/week-1-homepage
 title: Week 1 Homepage
 published: true
 ---

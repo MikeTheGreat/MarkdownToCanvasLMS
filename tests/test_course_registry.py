@@ -626,3 +626,54 @@ def test_a_file_named_like_a_key_wins_for_config(home, tmp_path, monkeypatch):
 def test_config_that_is_neither_file_nor_key_stays_a_path(home, tmp_path):
     write_registry(home, "[courses]\n")
     assert reg.resolve_config("nope.toml") == Path("nope.toml")
+
+
+# ---------------------------------------------------------------------------
+# Reverse lookup (labels for Canvas URL comments)
+# ---------------------------------------------------------------------------
+
+
+def test_keys_for_plain_entry(home, tmp_path):
+    course = make_course(tmp_path)
+    write_registry(home, f'[courses]\n143 = "{course}"\n')
+    assert reg.keys_for(course, course / "course_settings" / "canvas.toml") == ["143"]
+
+
+def test_keys_for_two_sections_of_one_directory(home, tmp_path):
+    course = make_course(tmp_path)
+    write_registry(
+        home,
+        "[courses]\n"
+        f'OL3 = {{path = "{course}", config = "course_settings/canvas-ol-3.toml"}}\n'
+        f'OL4 = {{path = "{course}", config = "course_settings/canvas-ol-4.toml"}}\n'
+        '101 = ["OL3", "OL4"]\n',
+    )
+    settings = course / "course_settings"
+    assert reg.keys_for(course, settings / "canvas-ol-3.toml") == ["OL3"]
+    assert reg.keys_for(course, settings / "canvas-ol-4.toml") == ["OL4"]
+    # No entry uses the default config, and the group is never a match.
+    assert reg.keys_for(course, settings / "canvas.toml") == []
+
+
+def test_keys_for_tilde_path(home, tmp_path):
+    course = make_course(home, "it142")
+    write_registry(home, '[courses]\n142 = "~/it142"\n')
+    assert reg.keys_for(course, course / "course_settings" / "canvas.toml") == ["142"]
+
+
+def test_keys_for_other_directory_and_bad_entries(home, tmp_path):
+    course = make_course(tmp_path)
+    other = make_course(tmp_path, "other")
+    write_registry(home, f'[courses]\nx = "{other}"\nbad = 5\nrel = "relative/path"\n')
+    assert reg.keys_for(course, course / "course_settings" / "canvas.toml") == []
+
+
+def test_keys_for_without_registry(home, tmp_path):
+    course = make_course(tmp_path)
+    assert reg.keys_for(course, course / "course_settings" / "canvas.toml") == []
+
+
+def test_keys_for_several_matches(home, tmp_path):
+    course = make_course(tmp_path)
+    write_registry(home, f'[courses]\na = "{course}"\nb = "{course}"\n')
+    assert reg.keys_for(course, course / "course_settings" / "canvas.toml") == ["a", "b"]

@@ -439,3 +439,103 @@ def test_version_keys_never_reach_the_metadata_payload(tmp_path, mocker) -> None
     assert params and all(
         not ({"format_version", "created_by", "upgraded_by"} & set(p)) for p in params
     )
+
+
+# ---------------------------------------------------------------------------
+# Deferred assignment-group drop rules
+# ---------------------------------------------------------------------------
+
+_DROP_RULE_SETTINGS = (
+    'title = "Test Course"\n'
+    '\n'
+    '[[assignment_groups]]\n'
+    '    title = "Homework"\n'
+    '    position = 1\n'
+    '    group_weight = 100.0\n'
+    '    rules = [{drop_type = "drop_lowest", drop_count = 1}]\n'
+)
+
+
+def _drop_rule_group(course: MagicMock, accept_rules_after_content: bool) -> MagicMock:
+    """A "Homework" group on Canvas that rejects drop rules in the settings
+    phase (too few assignments) and, in the re-apply after content, accepts
+    or rejects them as asked."""
+    from canvasapi.exceptions import BadRequest
+
+    err = BadRequest(
+        '{"errors":{"rules":[{"message":"Drop rules cannot be higher than the '
+        'number of assignments"}]}}'
+    )
+    group = MagicMock()
+    group.name = "Homework"
+    calls = {"n": 0}
+
+    def edit(**kwargs):
+        calls["n"] += 1
+        if "rules" not in kwargs:
+            return group
+        # Call 1 is the settings phase; later rule edits are the re-apply.
+        if calls["n"] == 1 or not accept_rules_after_content:
+            raise err
+        return group
+
+    group.edit.side_effect = edit
+    course.get_assignment_groups.return_value = [group]
+    return group
+
+
+def _settings_entry(root: Path) -> dict:
+    manifest_path = root / ".manifest-canvas.toml"
+    with manifest_path.open("rb") as fh:
+        return tomllib.load(fh)["course_settings/course_settings.toml"]
+
+
+def test_deferred_drop_rules_recorded_once_applied(tmp_path, mocker, capsys) -> None:
+    """Rules deferred in the settings phase and accepted after content mark the
+    assignment_groups section synced: the next run sends nothing."""
+    root = _make_repo(tmp_path, _DROP_RULE_SETTINGS)
+    course = _mock_canvas_course(mocker)
+    group = _drop_rule_group(course, accept_rules_after_content=True)
+
+    make_current(root)
+    run_sync(_cfg(), root)
+
+    entry = _settings_entry(root)
+    assert "assignment_groups" in entry["section_hashes"]
+    assert "last_synced" in entry
+
+    group.edit.reset_mock()
+    capsys.readouterr()
+    run_sync(_cfg(), root)
+    group.edit.assert_not_called()
+    assert "Syncing course settings..." not in capsys.readouterr().out
+
+
+def test_deferred_drop_rules_retried_after_failed_reapply(tmp_path, mocker) -> None:
+    """If Canvas still rejects the deferred rules after content, the section
+    stays stale and the next run sends the rules again (they used to be
+    forgotten because the section hash was already recorded)."""
+    root = _make_repo(tmp_path, _DROP_RULE_SETTINGS)
+    course = _mock_canvas_course(mocker)
+    group = _drop_rule_group(course, accept_rules_after_content=False)
+
+    make_current(root)
+    run_sync(_cfg(), root)
+
+    entry = _settings_entry(root)
+    assert "assignment_groups" not in entry["section_hashes"]
+    assert "last_synced" not in entry
+
+    # The group now has its assignments: Canvas accepts the rules.
+    group.edit.side_effect = None
+    group.edit.reset_mock()
+    run_sync(_cfg(), root)
+
+    rule_edits = [
+        c for c in group.edit.call_args_list
+        if c.kwargs.get("rules") == {"drop_lowest": 1}
+    ]
+    assert rule_edits, "expected the drop rules to be sent again"
+    entry = _settings_entry(root)
+    assert "assignment_groups" in entry["section_hashes"]
+    assert "last_synced" in entry

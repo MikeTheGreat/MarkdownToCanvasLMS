@@ -166,6 +166,38 @@ _current_member: contextvars.ContextVar[ResolvedCourse | None] = contextvars.Con
 )
 
 
+def _url_label(course_dir: str | None, repo: Path, config: Path) -> tuple[str | None, str | None]:
+    """The registry key that labels this run's Canvas URL comments.
+
+    Returns (label, None), or (None, reason) when no single key fits. The key
+    the run was started with wins when it matches; otherwise exactly one
+    registered key must have this directory and config (see
+    course_registry.keys_for).
+    """
+    member = _current_member.get()
+    started = member.key if member is not None else course_dir
+    keys = course_registry.keys_for(repo, config)
+    if started is not None and started in keys:
+        return started, None
+    if len(keys) == 1:
+        return keys[0], None
+    if keys:
+        return None, (
+            f"several course-registry keys match this course ({', '.join(keys)}); "
+            "run update with one of them as COURSE_DIR."
+        )
+    try:
+        shown_config = config.resolve().relative_to(repo.resolve()).as_posix()
+    except ValueError:
+        shown_config = str(config)
+    return None, (
+        f"no entry in {course_registry.registry_path()} has the directory {repo} "
+        f"and the config {shown_config}. Register the course (for example "
+        f'KEY = {{path = "{repo}", config = "{shown_config}"}}) or set '
+        "record_canvas_urls = false in course_settings.toml."
+    )
+
+
 def _member_name(member: ResolvedCourse) -> str:
     return member.key if member.key else str(member.path)
 
@@ -1629,6 +1661,7 @@ def update(
     _guard_course(repo, cfg, course, assume_yes, noop=noop)
     commands = _move_check_commands(repo, course_dir, config_given)
     mode = "noop" if noop else "real"
+    url_label, url_label_note = _url_label(course_dir, repo, config)
 
     if target_recursively or single_target:
         recursive_list = (
@@ -1644,11 +1677,13 @@ def update(
         had_errors = run_targeted_sync(
             cfg, repo, recursive_list, single_list, force_uploads, force_overwrite,
             verbose=verbose, new_paths=new_paths, commands=commands, mode=mode,
+            url_label=url_label, url_label_note=url_label_note,
         )
     else:
         had_errors = run_sync(
             cfg, repo, force_uploads=force_uploads, force_overwrite=force_overwrite,
             verbose=verbose, new_paths=new_paths, commands=commands, mode=mode,
+            url_label=url_label, url_label_note=url_label_note,
         )
 
     if noop:

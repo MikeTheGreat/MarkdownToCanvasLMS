@@ -906,3 +906,39 @@ class TestGroupCategories:
         before = self._settings(dest)
         assert _cp([src / "assignments/ids.md"], dest)
         assert self._settings(dest) == before
+
+
+# ---------------------------------------------------------------------------
+# Canvas URL comments (record_canvas_urls)
+# ---------------------------------------------------------------------------
+
+
+class TestCanvasUrlComments:
+    U3 = "    # URL for OL3: https://x/courses/555/pages/week-1"
+    U4 = "    # URL for OL4: https://x/courses/556/pages/week-1"
+
+    def test_url_lines_removed_on_copy(self, src, dest, capsys):
+        _write(src, "pages/week-1.md", f"---\n{self.U3}\n{self.U4}\ntitle: W\n---\nBody\n")
+        _cp([src / "pages/week-1.md"], dest)
+        assert (dest / "pages/week-1.md").read_text() == "---\ntitle: W\n---\nBody\n"
+        assert "/courses/555/" not in capsys.readouterr().out
+
+    def test_frontmatter_with_only_url_lines_is_dropped(self, src, dest):
+        _write(src, "pages/notes.md", f"---\n{self.U3}\n---\nSome text\n")
+        _cp([src / "pages/notes.md"], dest)
+        assert (dest / "pages/notes.md").read_text() == "Some text\n"
+
+    def test_only_url_lines_differ_is_identical(self, src, dest):
+        _write(src, "pages/week-1.md", f"---\n{self.U3}\ntitle: W\n---\nBody\n")
+        other = "    # URL for 143: https://y/courses/9/pages/week-1"
+        _write(dest, "pages/week-1.md", f"---\n{other}\ntitle: W\n---\nBody\n")
+        plan = build_copy_plan([src / "pages/week-1.md"], dest)
+        assert _statuses(plan)["pages/week-1.md"] == IDENTICAL
+        before = _snapshot(dest)
+        assert _cp([src / "pages/week-1.md"], dest) is not False
+        assert _snapshot(dest) == before
+
+    def test_url_lines_do_not_cause_the_source_course_warning(self, src, dest):
+        _write(src, "pages/week-1.md", f"---\n{self.U3}\ntitle: W\n---\nBody\n")
+        ws = TestWarnings._warnings(None, src, dest, "pages/week-1.md")
+        assert not any("/courses/555/" in w for w in ws)

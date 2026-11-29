@@ -38,3 +38,7 @@ Load the token before running the tool, from the project root:
   checkpoint, removing the block (checkpoints turned off) and putting it
   back (the plain topic converted in place). Its body quotes its own due
   date, which is the reply-to-others date.
+- Canvas URL comments (2026-11-29): course_settings/syllabus.md exists to
+  check the syllabus URL. `update` writes a `# URL for <key>:` line into
+  every tracked Markdown file when the course has a registry key. Check
+  that each written URL opens the right item.

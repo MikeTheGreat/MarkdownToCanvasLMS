@@ -21,6 +21,7 @@ from . import dryrun
 from . import manifest as manifest_lib
 from . import relative_dates
 from . import repo_format
+from . import url_comments
 from .conditionals import (
     apply_conditionals,
     find_referenced_flags,
@@ -1655,6 +1656,8 @@ _NON_METADATA_SETTINGS_KEYS = _SETTINGS_SECTION_KEYS + (
     "relative_due_dates",
     "course_flags",
     "pinned_resources",
+    # Only decides whether update writes Canvas URL comments into local files.
+    "record_canvas_urls",
     # Group sets/group categories are created by _ensure_group_categories every
     # full run, not by the course-settings phase.
     "group_categories",
@@ -1688,6 +1691,60 @@ def compute_settings_section_hashes(settings: dict[str, Any]) -> dict[str, str]:
     return hashes
 
 
+_SETTINGS_KEY = "course_settings/course_settings.toml"
+
+
+@dataclass
+class DeferredAgRules:
+    """Assignment-group drop rules that Canvas rejected during the settings
+    sync (the groups had too few assignments) and that must be re-applied
+    after the content phase.
+
+    The assignment_groups section hash is not recorded while rules are
+    deferred: ``finish_deferred_ag_rules`` records it only when every rule is
+    accepted. If the re-apply fails, or the run stops before it, the section
+    stays stale and the next run sends the groups again.
+    """
+
+    names: list[str] = field(default_factory=list)
+    #: The assignment_groups section hash to record once the rules are applied.
+    section_hash: str = ""
+    #: True when no other settings section failed, so the entry may be marked
+    #: synced once the rules are applied.
+    others_ok: bool = True
+
+    def __bool__(self) -> bool:
+        return bool(self.names)
+
+
+def finish_deferred_ag_rules(
+    course,
+    deferred: DeferredAgRules,
+    groups: list[dict[str, Any]],
+    manifest: dict,
+    manifest_path: Path | None,
+    api=capi,
+) -> None:
+    """Re-apply deferred drop rules; record the assignment_groups section as
+    synced only if Canvas accepted all of them."""
+    if not deferred:
+        return
+    failed = api.apply_assignment_group_rules(course, groups, deferred.names)
+    if failed:
+        return
+    entry = manifest.get(_SETTINGS_KEY)
+    if entry is None:
+        return
+    hashes = dict(entry.get("section_hashes") or {})
+    hashes["assignment_groups"] = deferred.section_hash
+    manifest_lib.record(
+        manifest, manifest_path, _SETTINGS_KEY,
+        entry.get("canvas_id", 0), entry.get("canvas_type", "course_settings"),
+        extra={"section_hashes": hashes},
+        mark_synced=deferred.others_ok,
+    )
+
+
 def sync_course_settings(
     course,
     repo_path: Path,
@@ -1700,7 +1757,7 @@ def sync_course_settings(
     api=capi,
     check_only: bool = False,
     counts: SyncCounts | None = None,
-) -> tuple[dict[str, int], set[str], list[str], set[str]]:
+) -> tuple[dict[str, int], set[str], DeferredAgRules, set[str]]:
     """Sync course_settings.toml: metadata, grading standards, assignment groups, policies, rubrics.
 
     ``check_only`` (a dry run) changes the progress wording to "Would ...";
@@ -1717,16 +1774,18 @@ def sync_course_settings(
     Returns ({rubric_title: canvas_id}, changed_sections, deferred_ag_rules,
     recreated_rubrics): changed_sections is the set of section names actually
     (re)applied this run (run_sync's front-page phase keys off "front_page"),
-    deferred_ag_rules lists assignment-group names whose drop rules Canvas
-    rejected (too few assignments) and must be re-applied after content, and
+    deferred_ag_rules names the assignment groups whose drop rules Canvas
+    rejected (too few assignments); the caller must pass it to
+    finish_deferred_ag_rules after the content phase. Until then the
+    assignment_groups section is not recorded as synced. And
     recreated_rubrics holds titles that had to be re-created because Canvas no
     longer listed them (see _repair_rubric_associations).
     """
     settings_path = repo_path / "course_settings" / "course_settings.toml"
     rubrics_path = repo_path / "course_settings" / "rubrics.toml"
-    settings_key = "course_settings/course_settings.toml"
+    settings_key = _SETTINGS_KEY
     rubrics_key = "course_settings/rubrics.toml"
-    deferred_ag_rules: list[str] = []
+    deferred_ag_rules = DeferredAgRules()
     changed_sections: set[str] = set()
 
     if settings is None and settings_path.exists():
@@ -1918,8 +1977,17 @@ def sync_course_settings(
         # group has no assignments yet (always so on a fresh course) are deferred
         # and re-applied after the content phase by run_sync.
         if "assignment_groups" in stale_sections:
-            deferred_ag_rules[:] = api.sync_assignment_groups(course, assignment_groups)
-            _section_done("assignment_groups")
+            deferred_ag_rules.names = api.sync_assignment_groups(course, assignment_groups)
+            if deferred_ag_rules:
+                # The groups were sent but their drop rules were not: keep the
+                # section stale (no hash) until finish_deferred_ag_rules sees
+                # Canvas accept the rules, so a failed or skipped re-apply is
+                # retried on the next run instead of being forgotten.
+                changed_sections.add("assignment_groups")
+                new_hashes.pop("assignment_groups", None)
+                deferred_ag_rules.section_hash = current_hashes["assignment_groups"]
+            else:
+                _section_done("assignment_groups")
 
         # §1e: late policy
         if "late_policy" in stale_sections:
@@ -1987,6 +2055,9 @@ def sync_course_settings(
 
         # mark_synced=False on any section failure leaves the entry stale, so
         # the next run re-checks hashes and retries exactly the failed sections.
+        # Deferred drop rules do the same until finish_deferred_ag_rules
+        # records them.
+        deferred_ag_rules.others_ok = not section_failures
         manifest_lib.record(
             manifest,
             manifest_path,
@@ -1994,7 +2065,7 @@ def sync_course_settings(
             0,
             "course_settings",
             extra={"section_hashes": new_hashes},
-            mark_synced=not section_failures,
+            mark_synced=not section_failures and not deferred_ag_rules,
         )
 
     # §15: rubrics (tracked independently from course_settings.toml).
@@ -2390,6 +2461,8 @@ def run_sync(
     new_paths: Iterable[str] = (),
     commands: Commands | None = None,
     ignore_pinned: bool = False,
+    url_label: str | None = None,
+    url_label_note: str | None = None,
 ) -> bool:
     """Main sync pipeline: assets → content → modules. Returns True if any errors occurred.
 
@@ -2415,6 +2488,10 @@ def run_sync(
     --ignore-pinned-resources``; new-course mode only) treats every
     pinned_resources entry as unpinned for the run. The entries are still
     validated, and the coverage warning still uses them.
+
+    ``url_label`` is the course-registry key that labels this run's Canvas URL
+    comments (see url_comments.py); with None, ``url_label_note`` says why no
+    comments are written. Real mode only.
     """
     repo_format.check_repo_format(repo_path)
     matcher = load_ignore_matcher(repo_path)
@@ -2440,6 +2517,7 @@ def run_sync(
     # error; validate them before phase 0 so nothing is applied to Canvas first.
     pinned = load_pinned_resources(repo_path, _settings_dict)
     group_categories = load_group_categories(repo_path, _settings_dict)
+    record_canvas_urls = url_comments.load_setting(_settings_dict)
     # Loaded here, not after phase 0, so its "Flags:" line prints with the
     # course header rather than in the middle of the rubric output.
     course_flags = load_course_flags(repo_path, _settings_dict, config)
@@ -2516,8 +2594,16 @@ def run_sync(
     # 1. Assets
     _phase_assets(ctx)
 
+    def record_urls() -> None:
+        if mode == "real" and record_canvas_urls:
+            url_comments.record_urls(
+                repo_path, manifest, config.base_url, config.course_id,
+                url_label, url_label_note, matcher, verbose=verbose,
+            )
+
     # 2. Content
     if _phase_content(ctx):
+        record_urls()
         _print_errors_summary(errors)
         if mode == "noop":
             _print_noop_summary(ctx)
@@ -2538,8 +2624,9 @@ def run_sync(
     # 2.65. Assignment-group drop rules deferred from course-settings sync
     # (the groups now have their assignments, so Canvas accepts the rules).
     if deferred_ag_rules and _settings_dict:
-        api.apply_assignment_group_rules(
-            course, _settings_dict.get("assignment_groups", []), deferred_ag_rules
+        finish_deferred_ag_rules(
+            course, deferred_ag_rules, _settings_dict.get("assignment_groups", []),
+            manifest, manifest_path, api=api,
         )
 
     # 2.7. Front page
@@ -2556,6 +2643,9 @@ def run_sync(
 
     # 5.5. Pinned entries that match nothing on disk (warning only)
     check_pinned_resources_coverage(pinned, repo_path)
+
+    # 6. Canvas URL comments in the source files (mtime kept; see url_comments.py)
+    record_urls()
 
     return _finish_run(ctx, mode)
 
@@ -4305,6 +4395,8 @@ def run_targeted_sync(
     new_paths: Iterable[str] = (),
     commands: Commands | None = None,
     mode: SyncMode = "real",
+    url_label: str | None = None,
+    url_label_note: str | None = None,
 ) -> bool:
     """Sync only the specified targets. Returns True if any errors occurred.
 
@@ -4314,11 +4406,19 @@ def run_targeted_sync(
 
     ``mode`` is "real" or "noop" (see run_sync); new-course mode always
     checks the whole repo, so it has no targeted form.
+
+    ``url_label``/``url_label_note`` as in run_sync; Canvas URL comments are
+    written only for the files this run processed.
     """
     if mode == "new_course":
         raise ValueError("run_targeted_sync does not support new-course mode")
     repo_format.check_repo_format(repo_path)
     check_virtual_due_dates(load_due_dates(repo_path), repo_path, load_ignore_matcher(repo_path))
+    _cs_path = repo_path / "course_settings" / "course_settings.toml"
+    record_canvas_urls = True
+    if _cs_path.exists():
+        with _cs_path.open("rb") as _fh:
+            record_canvas_urls = url_comments.load_setting(tomllib.load(_fh))
     api, course, manifest, manifest_path = _setup_mode(config, repo_path, mode)
     check_only = mode != "real"
     snippets_dir = repo_path / "snippets"
@@ -4375,11 +4475,16 @@ def run_targeted_sync(
     )
 
     visited: set[str] = set()
+    # Manifest keys of the files this run processed: the Canvas URL comment
+    # pass is limited to them.
+    processed: set[str] = set()
 
     # course_settings.toml and rubrics.toml sync as one unit (with per-file
     # staleness checks inside sync_course_settings), so targeting either runs
     # the settings pass at most once per invocation.
-    _settings_state: dict[str, Any] = {"ran": False, "deferred_ag_rules": []}
+    _settings_state: dict[str, Any] = {
+        "ran": False, "deferred_ag_rules": DeferredAgRules(),
+    }
 
     def _sync_settings_once() -> None:
         if _settings_state["ran"]:
@@ -4400,6 +4505,7 @@ def run_targeted_sync(
     def _process(local_key: str) -> None:
         file_path = repo_path / local_key
         folder = local_key.split("/")[0]
+        processed.add(local_key)
         if file_path.is_dir():
             print(
                 f"  WARNING: {local_key}: is a folder; -t/-s take files. Name "
@@ -4482,6 +4588,7 @@ def run_targeted_sync(
                     "(quizzes/<name>/<name>.md)"
                 )
                 return
+            processed.add(quiz_md.relative_to(repo_path).as_posix())
             _sync_quiz(ctx, quiz_folder, quiz_md)
         elif folder in ("snippets", "question_banks") or file_path.suffix != ".md":
             # Not a Canvas item of its own. Without this check the file would
@@ -4574,10 +4681,11 @@ def run_targeted_sync(
         if settings_path.exists():
             with settings_path.open("rb") as fh:
                 _settings = tomllib.load(fh)
-            api.apply_assignment_group_rules(
+            finish_deferred_ag_rules(
                 course,
-                _settings.get("assignment_groups", []),
                 _settings_state["deferred_ag_rules"],
+                _settings.get("assignment_groups", []),
+                manifest, manifest_path, api=api,
             )
 
     if due_dates:
@@ -4585,5 +4693,11 @@ def run_targeted_sync(
 
     check_course_flags_coverage(course_flags, repo_path, matcher)
     check_pinned_resources_coverage(pinned, repo_path)
+
+    if mode == "real" and record_canvas_urls:
+        url_comments.record_urls(
+            repo_path, manifest, config.base_url, config.course_id,
+            url_label, url_label_note, matcher, only_keys=processed, verbose=verbose,
+        )
 
     return _finish_run(ctx, mode)

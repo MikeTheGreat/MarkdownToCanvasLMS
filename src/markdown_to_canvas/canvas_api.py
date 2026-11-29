@@ -406,12 +406,16 @@ def sync_assignment_groups(course, groups: list[dict[str, Any]]) -> list[str]:
 
 def apply_assignment_group_rules(
     course, groups: list[dict[str, Any]], names: list[str] | None = None
-) -> None:
+) -> list[str]:
     """(Re)apply drop rules to assignment groups after their assignments exist.
 
     If ``names`` is given, only those groups are touched; otherwise every group
     that defines drop rules is. A group that still has too few assignments is
     warned about rather than aborting the sync.
+
+    Returns the names of the groups whose rules could not be applied (Canvas
+    rejected them, or the group is not on Canvas), so the caller can leave
+    the assignment_groups section stale and retry on the next run.
     """
     wanted = set(names) if names is not None else None
     targets = [
@@ -419,12 +423,14 @@ def apply_assignment_group_rules(
         if _extract_drop_rules(g) and (wanted is None or g.get("title", "") in wanted)
     ]
     if not targets:
-        return
+        return []
     existing = {ag.name: ag for ag in course.get_assignment_groups()}
+    failed: list[str] = []
     for group in targets:
         name = group.get("title", "")
         ag = existing.get(name)
         if ag is None:
+            failed.append(name)
             continue
         try:
             ag.edit(name=name, rules=_extract_drop_rules(group))
@@ -434,6 +440,8 @@ def apply_assignment_group_rules(
                 f"  WARNING: could not apply drop rules for assignment group "
                 f"{name!r} (does it have enough assignments?): {exc}"
             )
+            failed.append(name)
+    return failed
 
 
 def get_assignment_group_ids(course) -> dict[str, int]:

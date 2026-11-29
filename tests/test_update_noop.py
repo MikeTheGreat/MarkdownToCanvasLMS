@@ -629,3 +629,18 @@ def test_cli_check_all_is_gone(course_root, live) -> None:
     result = _cli(str(course_root), "-ca")
     assert result.exit_code != 0
     live.get_course.assert_not_called()
+
+
+def test_noop_writes_no_canvas_url_comments(course_root, monkeypatch, live) -> None:
+    """A real run's manifest gives every file a Canvas URL, but --noop must not
+    write the comment lines (record_canvas_urls)."""
+    _sync_for_real(course_root, monkeypatch)
+    before = {
+        p: p.read_bytes() for p in course_root.rglob("*.md")
+    }
+    run_sync(_config(course_root), course_root, mode="noop", url_label="OL3")
+    run_targeted_sync(
+        _config(course_root), course_root, [],
+        [str(course_root / "assignments" / "week1.md")], mode="noop", url_label="OL3",
+    )
+    assert {p: p.read_bytes() for p in course_root.rglob("*.md")} == before

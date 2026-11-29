@@ -508,3 +508,68 @@ def test_generate_due_dates_without_term_or_current_term_stops(home, tmp_path, m
     assert result.exit_code == 1
     assert "has no current_term key" in result.output
     assert "Traceback" not in result.output
+
+
+# ---------------------------------------------------------------------------
+# The label of Canvas URL comments (record_canvas_urls)
+# ---------------------------------------------------------------------------
+
+
+def labels_passed(home, mocker, *args):
+    """Run `update` with Canvas and the sync mocked; return each run's label kwargs."""
+    from types import SimpleNamespace
+
+    mocker.patch("markdown_to_canvas.cli.get_course", return_value=SimpleNamespace(name="C"))
+    mocker.patch("markdown_to_canvas.cli._guard_course")
+    mocker.patch("markdown_to_canvas.cli._ensure_pandoc")
+    import os
+
+    mocker.patch.dict(os.environ, {"CANVAS_API_TOKEN": "t"})
+    sync = mocker.patch("markdown_to_canvas.cli.run_sync", return_value=False)
+    targeted = mocker.patch("markdown_to_canvas.cli.run_targeted_sync", return_value=False)
+    result = run("update", *args)
+    assert result.exit_code == 0, result.output
+    calls = sync.call_args_list + targeted.call_args_list
+    return [(c.kwargs["url_label"], c.kwargs["url_label_note"]) for c in calls]
+
+
+def test_url_label_from_key(home, tmp_path, unrelated, mocker):
+    course = make_course(tmp_path)
+    register(home, f'[courses]\n142 = "{course}"\n')
+    assert labels_passed(home, mocker, "142") == [("142", None)]
+
+
+def test_url_label_from_path_and_walk_up(home, tmp_path, monkeypatch, mocker):
+    course = make_course(tmp_path)
+    register(home, f'[courses]\n142 = "{course}"\n')
+    assert labels_passed(home, mocker, str(course)) == [("142", None)]
+    monkeypatch.chdir(course / "pages")
+    assert labels_passed(home, mocker) == [("142", None)]
+    assert labels_passed(home, mocker, "-s", "x.md") == [("142", None)]
+
+
+def test_url_label_for_group_members(home, tmp_path, unrelated, mocker):
+    course = section_course(tmp_path)
+    register(
+        home,
+        "[courses]\n"
+        f'OL3 = {{ path = "{course}", config = "course_settings/canvas-sec-a.toml" }}\n'
+        f'OL4 = {{ path = "{course}", config = "course_settings/canvas-sec-b.toml" }}\n'
+        '101 = ["OL3", "OL4"]\n',
+    )
+    assert labels_passed(home, mocker, "101") == [("OL3", None), ("OL4", None)]
+
+
+def test_url_label_none_without_matching_key(home, tmp_path, unrelated, mocker):
+    course = make_course(tmp_path)
+    [(label, note)] = labels_passed(home, mocker, str(course))
+    assert label is None
+    assert str(course) in note and "course_settings/canvas.toml" in note
+
+
+def test_url_label_with_several_keys(home, tmp_path, unrelated, mocker):
+    course = make_course(tmp_path)
+    register(home, f'[courses]\na = "{course}"\nb = "{course}"\n')
+    assert labels_passed(home, mocker, "b") == [("b", None)]
+    [(label, note)] = labels_passed(home, mocker, str(course))
+    assert label is None and "a, b" in note

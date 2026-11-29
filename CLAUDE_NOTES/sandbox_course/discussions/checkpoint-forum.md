@@ -1,4 +1,5 @@
 ---
+    # URL for sandbox: https://cascadia.instructure.com/courses/2758791/discussion_topics/21955064
 title: "Checkpoint Forum"
 published: false
 group_category_id: "Checkpoint Groups"
