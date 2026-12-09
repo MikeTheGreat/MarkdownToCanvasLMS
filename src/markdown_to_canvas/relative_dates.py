@@ -45,6 +45,21 @@ ANCHOR_TYPES = (
 )
 
 CONTENT_TYPES = ("assignment", "discussion", "quiz")
+#: An item or due_dates entry of this type schedules an announcement's posting.
+ANNOUNCEMENT = "announcement"
+ITEM_TYPES = (*CONTENT_TYPES, ANNOUNCEMENT)
+
+
+def types_match(a: str | None, b: str | None) -> bool:
+    """Whether two ``type`` values (of an item, entry or content file) agree.
+
+    A missing type matches any graded type, never ``announcement``: an
+    announcement is matched only by a type that says so.
+    """
+    if ANNOUNCEMENT in (a, b):
+        return a == b
+    return not a or not b or a == b
+
 
 DAY_ABBREVIATIONS = tuple(calendar.day_abbr)  # Mon .. Sun
 
@@ -59,6 +74,7 @@ _SETTING_KEYS = (
     "default_unlock_time",
     "default_lock_time",
     "clamp_lock_at_to_last_day_of_term",
+    "default_post_time",
 )
 _TABLE_KEYS = _SETTING_KEYS + ("items", "ignore")
 #: Section-wide only: a table may not set it (it describes the term, not a schedule).
@@ -76,6 +92,8 @@ _ITEM_KEYS = (
 )
 #: Keys a virtual item may not have: it names a date, not content with lock dates.
 _NOT_FOR_VIRTUAL = ("type", "unlock_offset", "lock_offset", REPLY_TO_TOPIC_OFFSETS)
+#: Keys an announcement item may not have: it has only a posting and a lock date.
+_NOT_FOR_ANNOUNCEMENT = ("unlock_offset", REPLY_TO_TOPIC_OFFSETS)
 _TERM_KEYS = (
     "first_day",
     "last_day",
@@ -211,6 +229,15 @@ class RelativeItem:
         """True when the item's own offsets set its due time (an ABS_TIME offset)."""
         return _has_abs_time(self.offsets)
 
+    @property
+    def is_announcement(self) -> bool:
+        return self.type == ANNOUNCEMENT
+
+    @property
+    def key(self) -> tuple[str, bool]:
+        """Unique within a table: an announcement may share another item's name."""
+        return self.name, self.is_announcement
+
 
 @dataclass(frozen=True)
 class TableSettings:
@@ -227,6 +254,9 @@ class TableSettings:
     #: Lock dates after the term's last day at 23:59, and NONE lock rules,
     #: become that time.
     clamp_lock_at_to_last_day_of_term: bool = False
+    #: Time of day for announcement posting dates; None means the term's
+    #: default_due_time.
+    default_post_time: time | None = None
 
 
 @dataclass(frozen=True)
@@ -267,10 +297,14 @@ def _load_item(raw: Any, table: str, index: int) -> RelativeItem:
                 )
 
     item_type = raw.get("type")
-    if item_type is not None and item_type not in CONTENT_TYPES:
+    if item_type is not None and item_type not in ITEM_TYPES:
         raise RelativeDueDatesError(
-            f"{where}: type {item_type!r} must be one of {', '.join(CONTENT_TYPES)}"
+            f"{where}: type {item_type!r} must be one of {', '.join(ITEM_TYPES)}"
         )
+    if item_type == ANNOUNCEMENT:
+        for key in _NOT_FOR_ANNOUNCEMENT:
+            if key in raw:
+                raise RelativeDueDatesError(f"{where}: an announcement item cannot have {key}")
 
     relative_to = raw.get("relative_to")
     if not isinstance(relative_to, dict) or "type" not in relative_to:
@@ -287,6 +321,11 @@ def _load_item(raw: Any, table: str, index: int) -> RelativeItem:
     if virtual and anchor == "NO_DUE_DATE":
         raise RelativeDueDatesError(
             f"{where}: a virtual item cannot be relative to NO_DUE_DATE; it must have a date"
+        )
+    if item_type == ANNOUNCEMENT and anchor == "NO_DUE_DATE":
+        raise RelativeDueDatesError(
+            f"{where}: an announcement item cannot be relative to NO_DUE_DATE; it must "
+            f"have a posting date"
         )
     anchor_name = relative_to.get("assignment_name")
     if anchor == "ASSIGNMENT" and not isinstance(anchor_name, str):
@@ -378,7 +417,7 @@ def _load_settings(raw: dict[str, Any], base: TableSettings | None, where: str) 
     if "lock_relative_default" in raw:
         lock = tuple(_offset_list(raw["lock_relative_default"], f"{where} lock_relative_default"))
     times = {}
-    for key in ("default_unlock_time", "default_lock_time"):
+    for key in ("default_unlock_time", "default_lock_time", "default_post_time"):
         times[key] = getattr(base, key) if base else None
         if key in raw:
             times[key] = _parse_time(raw[key], f"{where} {key}")
@@ -422,9 +461,7 @@ def load_tables(settings: dict[str, Any]) -> dict[str, RelativeTable]:
         items = tuple(_load_item(r, name, i) for i, r in enumerate(raw_items))
         for i, item in enumerate(items):
             for other in items[:i]:
-                if other.name == item.name and (
-                    other.type == item.type or None in (other.type, item.type)
-                ):
+                if other.name == item.name and types_match(other.type, item.type):
                     raise RelativeDueDatesError(
                         f"{where}: more than one item named {item.name!r}"
                     )
@@ -573,6 +610,14 @@ CLAMP_HELP = f"""\
 # {CLAMP_KEY} = true
 """
 
+#: The commented-out posting time that `import` writes and migration 16 -> 17 adds.
+POST_TIME_HELP = """\
+# Time of day an announcement posts, for items with type = "announcement" whose
+# offsets set no ABS_TIME. Without it: the term file's default_due_time. A table
+# may set it too.
+# default_post_time = "08:00"
+"""
+
 # ---------------------------------------------------------------------------
 # Fingerprint (last_generated_hash)
 # ---------------------------------------------------------------------------
@@ -708,6 +753,9 @@ def format_cutoff(cutoff: datetime) -> str:
 class ComputedDates:
     """The three date fields for one item, as ``due_dates`` writes them.
 
+    For an announcement item (``type`` is ``announcement``) ``due_at`` is its
+    posting date (written as ``delayed_post_at``) and ``unlock_at`` is empty.
+
     For a virtual item only ``due_at`` is meaningful; ``unlock_at`` and
     ``lock_at`` are empty and never written.
     """
@@ -741,12 +789,13 @@ class _Calculator:
     def __init__(self, table: RelativeTable, term: Term):
         self.table = table
         self.term = term
+        #: What relative_to names: the item that is not an announcement, when both exist.
         self.by_name: dict[str, RelativeItem] = {}
-        for item in table.items:
+        for item in sorted(table.items, key=lambda i: i.is_announcement):
             self.by_name.setdefault(item.name, item)
-        #: item name -> due datetime (naive, local) or None; the memo.
-        self._due: dict[str, datetime | None] = {}
-        self._in_progress: list[str] = []
+        #: item key -> due datetime (naive, local) or None; the memo.
+        self._due: dict[tuple[str, bool], datetime | None] = {}
+        self._in_progress: list[tuple[str, bool]] = []
         self.warnings: list[str] = []
 
     # -- offsets ------------------------------------------------------------
@@ -807,19 +856,20 @@ class _Calculator:
 
     def due(self, item: RelativeItem) -> datetime | None:
         """The item's due datetime (naive, local), or None for NO_DUE_DATE. Memoized."""
-        if item.name in self._due:
-            return self._due[item.name]
-        if item.name in self._in_progress:
-            cycle = " -> ".join([*self._in_progress[self._in_progress.index(item.name):], item.name])
+        if item.key in self._due:
+            return self._due[item.key]
+        if item.key in self._in_progress:
+            start = self._in_progress.index(item.key)
+            cycle = " -> ".join([*(name for name, _ in self._in_progress[start:]), item.name])
             raise RelativeDueDatesError(
                 f"[{SECTION_KEY}.tables.{self.table.name}]: circular relative_to: {cycle}"
             )
-        self._in_progress.append(item.name)
+        self._in_progress.append(item.key)
         try:
             result = self._compute_due(item)
         finally:
             self._in_progress.pop()
-        self._due[item.name] = result
+        self._due[item.key] = result
         return result
 
     def _compute_due(self, item: RelativeItem) -> datetime | None:
@@ -849,7 +899,10 @@ class _Calculator:
                 )
             day = base_due.date()
         # The default due time is set first; a later ABS_TIME offset can replace it.
-        start = datetime.combine(day, self.term.default_due_time)
+        at = self.term.default_due_time
+        if item.is_announcement and self.table.settings.default_post_time is not None:
+            at = self.table.settings.default_post_time
+        start = datetime.combine(day, at)
         return self._apply(start, offsets, where)
 
     # -- lock / unlock ------------------------------------------------------
@@ -865,7 +918,9 @@ class _Calculator:
             rule = self._rule(item.unlock_offset, settings.unlock_relative_default)
             default_time = settings.default_unlock_time
         else:
-            rule = self._rule(item.lock_offset, settings.lock_relative_default)
+            # lock_relative_default is for graded work, not announcements.
+            default = None if item.is_announcement else settings.lock_relative_default
+            rule = self._rule(item.lock_offset, default)
             default_time = settings.default_lock_time
         if not rule:
             return KEEP
@@ -892,6 +947,15 @@ class _Calculator:
         Runs after the rule, default_lock_time and ABS_TIME, so it compares the
         value that would otherwise be written. KEEP is never clamped."""
         value = self._lock_field(item, "lock_at", due)
+        if item.is_announcement:
+            if due is not None and value not in (KEEP, NONE):
+                if datetime.fromisoformat(value).replace(tzinfo=None) < due:
+                    raise RelativeDueDatesError(
+                        f"[{SECTION_KEY}.tables.{self.table.name}] announcement item "
+                        f"{item.name!r}: its lock_offset gives a lock date ({value}) before "
+                        f"its posting date ({self._format(due)}). Nothing was written."
+                    )
+            return value, None
         if not self.table.settings.clamp_lock_at_to_last_day_of_term or value == KEEP:
             return value, None
         end = datetime.combine(self.term.last_day, TERM_END_TIME)
@@ -906,9 +970,9 @@ class _Calculator:
 
     def _absolute_root(self, item: RelativeItem) -> RelativeItem | None:
         """The ABSOLUTE_DATE item that ``item``'s due date counts from, if any."""
-        seen: set[str] = set()
-        while item.anchor == "ASSIGNMENT" and item.name not in seen:
-            seen.add(item.name)
+        seen: set[tuple[str, bool]] = set()
+        while item.anchor == "ASSIGNMENT" and item.key not in seen:
+            seen.add(item.key)
             base = self.by_name.get(item.anchor_name or "")
             if base is None:
                 return None
@@ -919,6 +983,8 @@ class _Calculator:
         """The error line for an item whose due date falls outside the term."""
         if item.virtual:
             line = f"virtual item {item.name!r} falls on {due.date().isoformat()}."
+        elif item.is_announcement:
+            line = f"announcement item {item.name!r} posts on {due.date().isoformat()}."
         else:
             line = f"item {item.name!r} is due {due.date().isoformat()}."
         root = self._absolute_root(item)
@@ -940,7 +1006,11 @@ class _Calculator:
         outside: list[str] = []
         for item in self.table.items:
             due = self.due(item)
-            if due is not None and not self.term.first_day <= due.date() <= self.term.last_day:
+            # An announcement may post before the term (a welcome message).
+            if due is not None and (
+                due.date() > self.term.last_day
+                or (due.date() < self.term.first_day and not item.is_announcement)
+            ):
                 outside.append(self._outside_term(item, due))
             if item.virtual:
                 # Loading guarantees a date. No lock rule is applied to it.
@@ -980,7 +1050,10 @@ class _Calculator:
                     name=item.name,
                     type=item.type,
                     due_at=NONE if due is None else self._format(due),
-                    unlock_at=self._lock_field(item, "unlock_at", due),
+                    unlock_at=(
+                        "" if item.is_announcement
+                        else self._lock_field(item, "unlock_at", due)
+                    ),
                     lock_at=lock_at,
                     lock_clamped=clamped,
                     reply_to_topic_due_at=topic_due,

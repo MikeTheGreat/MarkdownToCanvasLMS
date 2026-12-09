@@ -475,7 +475,7 @@ def test_memoization_and_offsets_are_not_mutated():
     calc = rd._Calculator(table, _term())
     first = calc.compute()
     assert table.items[0].offsets == ("+1 CALENDAR_DAY",)  # no inserted offsets
-    assert calc._due.keys() == {"A", "B", "C"}
+    assert {name for name, _announcement in calc._due} == {"A", "B", "C"}
     assert calc.compute().dates == first.dates  # same result the second time
     assert rd.calculate(table, _term()).dates == first.dates
 

@@ -37,7 +37,12 @@ from .relative_dates import RelativeDueDatesError
 DATE_KEYS = ("unlock_at", "due_at", "lock_at")
 #: The same for a checkpointed discussion's entry.
 CHECKPOINT_DATE_KEYS = ("unlock_at", "reply_to_topic_due_at", "reply_to_others_due_at", "lock_at")
-_ALL_DATE_KEYS = ("unlock_at", "due_at", "reply_to_topic_due_at", "reply_to_others_due_at", "lock_at")
+#: The same for an announcement's entry.
+ANNOUNCEMENT_DATE_KEYS = ("delayed_post_at", "lock_at")
+_ALL_DATE_KEYS = (
+    "delayed_post_at", "unlock_at", "due_at", "reply_to_topic_due_at",
+    "reply_to_others_due_at", "lock_at",
+)
 
 
 @dataclass
@@ -167,8 +172,7 @@ def _matches_entry(
     """A virtual item matches only virtual entries, an ordinary item only ordinary ones."""
     if entry.get("name") != name or _is_virtual_entry(entry) != virtual:
         return False
-    entry_type = entry.get("type")
-    return not (entry_type and item_type and entry_type != item_type)
+    return rd.types_match(entry.get("type"), item_type)
 
 
 def _find_entry(
@@ -183,9 +187,14 @@ def _find_entry(
 def _kind_clashes(table: rd.RelativeTable, due_dates: list[Any]) -> None:
     """Raise when an item and a due_dates entry share a name but not their kind
     (a virtual item and an ordinary entry, or the reverse)."""
-    entries = [e for e in due_dates if isinstance(e, dict)]
+    # Announcement items and entries have their own names: neither side counts.
+    entries = [
+        e for e in due_dates if isinstance(e, dict) and e.get("type") != rd.ANNOUNCEMENT
+    ]
     clashes: list[str] = []
     for item in table.items:
+        if item.is_announcement:
+            continue
         if any(e.get("name") == item.name and _is_virtual_entry(e) != item.virtual for e in entries):
             if item.virtual:
                 clashes.append(
@@ -222,7 +231,7 @@ _DATE_ORDER = (
     ("unlock_at", "due_at"), ("due_at", "lock_at"), ("unlock_at", "lock_at"),
     ("unlock_at", "reply_to_topic_due_at"), ("reply_to_topic_due_at", "reply_to_others_due_at"),
     ("reply_to_others_due_at", "lock_at"), ("unlock_at", "reply_to_others_due_at"),
-    ("reply_to_topic_due_at", "lock_at"),
+    ("reply_to_topic_due_at", "lock_at"), ("delayed_post_at", "lock_at"),
 )
 
 
@@ -250,11 +259,16 @@ def _inconsistency(change: EntryChange, existing: dict[str, Any], zone: ZoneInfo
 
 
 def _content_titles(repo: Path) -> list[tuple[str, str, str]]:
-    """``(title, canvas_type, repo-relative path)`` of every assignment, discussion and quiz."""
-    from .sync import iter_gradeable_content  # sync imports a lot; keep it lazy
+    """``(title, canvas_type, repo-relative path)`` of every assignment, discussion,
+    quiz and announcement."""
+    # sync imports a lot; keep it lazy
+    from .sync import iter_announcements, iter_gradeable_content
 
     titles: list[tuple[str, str, str]] = []
-    for key, md_path, ctype in iter_gradeable_content(repo, load_ignore_matcher(repo)):
+    matcher = load_ignore_matcher(repo)
+    for key, md_path, ctype in (
+        *iter_gradeable_content(repo, matcher), *iter_announcements(repo, matcher)
+    ):
         try:
             frontmatter, _ = parse_frontmatter(md_path.read_text(encoding="utf-8"))
         except Exception:
@@ -266,7 +280,10 @@ def _content_titles(repo: Path) -> list[tuple[str, str, str]]:
 def _virtual_collisions(table: rd.RelativeTable, content: list[tuple[str, str, str]]) -> None:
     """Raise when a virtual item has the title of an assignment, discussion or quiz."""
     virtual = {i.name for i in table.items if i.virtual}
-    hits = [(title, path) for title, _ctype, path in content if title in virtual]
+    hits = [
+        (title, path) for title, ctype, path in content
+        if title in virtual and ctype != rd.ANNOUNCEMENT
+    ]
     if hits:
         raise RelativeDueDatesError(
             f"[{rd.SECTION_KEY}.tables.{table.name}]: a virtual item names a date, so its "
@@ -294,15 +311,15 @@ def title_warnings(
     label = f"relative table {table.name!r}"
 
     def has_content(name: str, item_type: str | None) -> bool:
-        return any(t == name and (not item_type or c == item_type) for t, c, _ in content)
+        return any(t == name and rd.types_match(item_type, c) for t, c, _ in content)
 
     def in_table(title: str, ctype: str) -> bool:
-        return any(i.name == title and (not i.type or i.type == ctype) for i in items)
+        return any(i.name == title and rd.types_match(i.type, ctype) for i in items)
 
     def in_due_dates(title: str, ctype: str) -> bool:
         return any(
             isinstance(e, dict) and not _is_virtual_entry(e) and e.get("name") == title
-            and (not e.get("type") or e.get("type") == ctype)
+            and rd.types_match(e.get("type"), ctype)
             for e in due_dates
         )
 
@@ -310,8 +327,7 @@ def title_warnings(
         if _is_virtual_entry(entry):
             return entry.get("name") in virtual_names
         return any(
-            i.name == entry.get("name")
-            and (not i.type or not entry.get("type") or i.type == entry.get("type"))
+            i.name == entry.get("name") and rd.types_match(i.type, entry.get("type"))
             for i in items
         )
 
@@ -321,13 +337,14 @@ def title_warnings(
         entry_index = _find_entry(due_dates, item.name, item.type)
         where = f"{label} and due_dates" if entry_index is not None else label
         kind = f" (type={item.type})" if item.type else ""
-        warnings.append(
-            f"WARNING: {item.name!r}{kind} is in {where} but matches no "
-            f"assignment, discussion or quiz"
-        )
+        what = "announcement" if item.is_announcement else "assignment, discussion or quiz"
+        warnings.append(f"WARNING: {item.name!r}{kind} is in {where} but matches no {what}")
 
     reported: set[tuple[str, str]] = set()
     for title, ctype, _path in content:
+        # An announcement needs no date, so one without an item is not reported.
+        if ctype == rd.ANNOUNCEMENT:
+            continue
         if (title, ctype) in reported or title in ignore or in_table(title, ctype):
             continue
         reported.add((title, ctype))
@@ -442,6 +459,8 @@ def plan_generation(repo: Path, term_path: Path, table_name: str | None = None) 
     for computed in calculation.dates:
         if computed.virtual:
             values = {"due_at": computed.due_at}
+        elif computed.type == rd.ANNOUNCEMENT:
+            values = {"delayed_post_at": computed.due_at, "lock_at": computed.lock_at}
         elif computed.reply_to_topic_due_at is not None:
             values = {
                 "unlock_at": computed.unlock_at,
@@ -472,7 +491,10 @@ def plan_generation(repo: Path, term_path: Path, table_name: str | None = None) 
             ("due_at",) if "reply_to_others_due_at" in values
             else ("reply_to_topic_due_at", "reply_to_others_due_at")
         )
-        removed = {} if computed.virtual else {k: existing[k] for k in stale if k in existing}
+        removed = (
+            {} if computed.virtual or computed.type == rd.ANNOUNCEMENT
+            else {k: existing[k] for k in stale if k in existing}
+        )
         kept: dict[str, tuple[str, str]] = {}
         if cutoff is not None:
             for key in list(differing):
@@ -613,14 +635,19 @@ def _clamp_lines(plan: GenerationPlan, verbose: bool) -> list[tuple[str, bool]]:
 # ---------------------------------------------------------------------------
 
 
+def _key_order(change: EntryChange) -> tuple[str, ...]:
+    if "delayed_post_at" in change.values:
+        return ANNOUNCEMENT_DATE_KEYS
+    return CHECKPOINT_DATE_KEYS if "reply_to_others_due_at" in change.values else DATE_KEYS
+
+
 def _new_row(change: EntryChange) -> dict[str, Any]:
     if change.virtual:
         return {"name": change.name, "virtual": True, "due_at": change.values["due_at"]}
     row: dict[str, Any] = {"name": change.name}
     if change.type:
         row["type"] = change.type
-    keys = CHECKPOINT_DATE_KEYS if "reply_to_others_due_at" in change.values else DATE_KEYS
-    row.update({k: change.values[k] for k in keys})
+    row.update({k: change.values[k] for k in _key_order(change)})
     return row
 
 
@@ -629,7 +656,7 @@ def _rebuilt_row(entry: Any, change: EntryChange) -> dict[str, Any]:
     entry take the place of the first removed key, or go before lock_at."""
     old = entry.unwrap() if hasattr(entry, "unwrap") else dict(entry)
     new_keys = [k for k in change.fields if k not in old]
-    keys = CHECKPOINT_DATE_KEYS if "reply_to_others_due_at" in change.values else DATE_KEYS
+    keys = _key_order(change)
     new_keys.sort(key=lambda k: keys.index(k) if k in keys else len(keys))
     row: dict[str, Any] = {}
 

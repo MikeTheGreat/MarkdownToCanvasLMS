@@ -262,11 +262,13 @@ def find_entry(
 ) -> dict[str, Any]:
     """The single due_dates entry named ``name`` (and matching ``entry_type``
     when given: an ordinary entry with that type or with none; a virtual entry
-    names no content, so a type never matches it)."""
+    names no content, so a type never matches it). Announcement entries have
+    no date a placeholder can quote, so they are never considered."""
     matches = [
         e
         for e in due_dates
         if e.get("name") == name
+        and e.get("type") != "announcement"
         and (
             entry_type is None
             or (e.get("virtual") is not True and (not e.get("type") or e.get("type") == entry_type))

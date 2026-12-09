@@ -112,6 +112,8 @@ class SyncContext:
     check_only: bool = False
     counts: SyncCounts = field(default_factory=SyncCounts)
     matcher: IgnoreMatcher | None = None
+    #: Names that some relative table schedules as announcements.
+    announcement_items: frozenset[str] = frozenset()
     newer_on_canvas: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     due_dates: list[dict[str, Any]] = field(default_factory=list)
@@ -479,7 +481,8 @@ def check_virtual_due_dates(
             )
             continue
         if not is_virtual_entry(entry):
-            ordinary_names.add(entry.get("name"))
+            if entry.get("type") != relative_dates.ANNOUNCEMENT:
+                ordinary_names.add(entry.get("name"))
             continue
         virtual.append(entry)
         for key in _NOT_FOR_VIRTUAL_ENTRY:
@@ -658,6 +661,225 @@ def iter_gradeable_content(
             yield quiz_md.relative_to(repo_path).as_posix(), quiz_md, "quiz"
 
 
+def iter_announcements(
+    repo_path: Path, matcher: IgnoreMatcher | None = None
+) -> Iterator[tuple[str, Path, str]]:
+    """Yield ``(local_key, md_path, "announcement")`` for every announcement.
+
+    Kept apart from iter_gradeable_content, which quizzes, rubrics and
+    checkpoints depend on.
+    """
+    content_dir = repo_path / "announcements"
+    if not content_dir.exists():
+        return
+    for md_file in sorted(content_dir.rglob("*.md")):
+        if matcher is not None and matcher.is_ignored(md_file, repo_path):
+            continue
+        yield md_file.relative_to(repo_path).as_posix(), md_file, relative_dates.ANNOUNCEMENT
+
+
+def announcement_item_names(settings: dict[str, Any]) -> frozenset[str]:
+    """Names of the announcement items of every relative table.
+
+    Tolerates a malformed section; generate-due-dates reports that.
+    """
+    section = settings.get(relative_dates.SECTION_KEY)
+    tables = section.get("tables") if isinstance(section, dict) else None
+    names: set[str] = set()
+    for table in tables.values() if isinstance(tables, dict) else ():
+        items = table.get("items") if isinstance(table, dict) else None
+        for item in items if isinstance(items, list) else ():
+            if (
+                isinstance(item, dict) and item.get("type") == relative_dates.ANNOUNCEMENT
+                and isinstance(item.get("name"), str)
+            ):
+                names.add(item["name"].strip())
+    return frozenset(names)
+
+
+_ANNOUNCEMENT_DATE_KEYS = ("delayed_post_at", "lock_at")
+
+
+def _aware_datetime(value: Any) -> datetime | None:
+    """``value`` as a datetime with a UTC offset, else None."""
+    if not isinstance(value, datetime):
+        if not isinstance(value, str):
+            return None
+        try:
+            value = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    return value if value.tzinfo is not None else None
+
+
+def _announcement_entry_problems(entry: dict[str, Any]) -> list[str]:
+    name = entry.get("name")
+    problems = []
+    if _aware_datetime(entry.get("delayed_post_at")) is None:
+        problems.append(
+            f"due_dates entry {name!r} (announcement): delayed_post_at must be a date with "
+            f"a UTC offset (for example 2026-11-03T08:00:00-08:00), got "
+            f"{entry.get('delayed_post_at', '(absent)')!r}"
+        )
+    lock = entry.get("lock_at", "")
+    if not (
+        lock == "" or _is_date_value(lock)
+        or (isinstance(lock, str) and lock.strip().lower() in _DATE_SENTINELS)
+    ):
+        problems.append(
+            f"due_dates entry {name!r} (announcement): lock_at must be a date, NONE, KEEP "
+            f"or CREATE_NONE_THEN_KEEP, got {lock!r}"
+        )
+    return problems
+
+
+def _date_text(value: Any) -> str:
+    return value.isoformat() if isinstance(value, (datetime, date)) else str(value).strip()
+
+
+def _resolved_announcement_dates(entry: dict[str, Any]) -> dict[str, str]:
+    """resolve_dates_symbolic for an announcement's (validated) entry."""
+    lock = entry.get("lock_at", "")
+    if isinstance(lock, (datetime, date)):
+        entry = {**entry, "lock_at": lock.isoformat()}
+    resolved = resolve_dates_symbolic(entry, ("lock_at",))
+    return {"delayed_post_at": _date_text(entry["delayed_post_at"]), **resolved}
+
+
+def _announcement_date_fields(
+    entry: dict[str, Any], canvas_id: int | None, local_key: str, errors: list[str] | None
+) -> dict[str, Any]:
+    """The Canvas parameters a (validated) announcement entry sends."""
+    fields: dict[str, Any] = {"delayed_post_at": _date_text(entry["delayed_post_at"])}
+    lock = entry.get("lock_at", "")
+    if isinstance(lock, (datetime, date)):
+        lock = lock.isoformat()
+    if isinstance(lock, str) and lock.strip().lower() in _DATE_SENTINELS:
+        sentinel = lock.strip().lower()
+        if sentinel == "none" or (sentinel == "create_none_then_keep" and canvas_id is None):
+            fields["lock_at"] = ""
+    elif lock:
+        fields["lock_at"] = lock
+    else:
+        warn(
+            f"WARNING: {local_key}: due_dates entry has empty value for lock_at "
+            f"— treating as KEEP",
+            errors,
+        )
+    return fields
+
+
+def _is_posted(delayed_post_at: Any) -> bool:
+    """Whether an announcement that exists on Canvas has already posted.
+
+    Canvas gives no state field and sets posted_at at creation even for a
+    scheduled one, so only delayed_post_at tells (measured 2026-12-08).
+    """
+    when = _aware_datetime(delayed_post_at)
+    return when is None or when <= datetime.now(timezone.utc)
+
+
+def _hold_posted_date(
+    fields: dict[str, Any], canvas_date: Any, cached: Any, from_entry: bool, local_key: str
+) -> None:
+    """Drop delayed_post_at for a posted announcement: a new future date would
+    hide it from students again. Notes a date that changed and was not sent."""
+    wanted = fields.pop("delayed_post_at", None)
+    if wanted is None:
+        return
+    new, current = _aware_datetime(wanted), _aware_datetime(canvas_date)
+    if new is not None and new == current:
+        return
+    if from_entry:
+        old = cached.get("delayed_post_at") if isinstance(cached, dict) else None
+        changed = old != _date_text(wanted)
+    else:
+        changed = new is not None and new > datetime.now(timezone.utc)
+    if changed:
+        print(
+            f"  NOTICE: {local_key}: this announcement is already posted, so its posting "
+            f"date on Canvas is not changed (wanted {_date_text(wanted)})"
+        )
+
+
+def _note_posts_now(fields: dict[str, Any], local_key: str, check_only: bool) -> None:
+    """Say so when a scheduled announcement is about to get a passed date."""
+    when = _aware_datetime(fields.get("delayed_post_at"))
+    if when is not None and when <= datetime.now(timezone.utc):
+        print(
+            f"  NOTICE: {local_key}: the posting date {_date_text(fields['delayed_post_at'])} "
+            f"has passed, so Canvas {'would post' if check_only else 'posts'} this "
+            f"scheduled announcement now"
+        )
+
+
+def _apply_announcement_dates_only(ctx: SyncContext) -> None:
+    """The dates-only pass for announcements (see _apply_due_dates_only)."""
+    manifest = ctx.manifest
+    for local_key, md_path, ctype in iter_announcements(ctx.repo_path, ctx.matcher):
+        if local_key in ctx.synced_keys:
+            continue
+        existing = manifest.get(local_key)
+        if not existing or "canvas_id" not in existing:
+            continue
+        try:
+            fm, body = parse_frontmatter(md_path.read_text())
+        except Exception:
+            continue
+        fm, _ = expand_frontmatter_snippets(fm, body, md_path, ctx.snippets_dir)
+        title = fm.get("title", md_path.stem)
+        # published: false means nothing is sent; published_if is not allowed here.
+        if "published_if" in fm or not fm.get("published", False):
+            continue
+        override = find_due_date_override(ctx.due_dates, title, ctype)
+        if override is None:
+            if "resolved_dates" in existing:
+                print(
+                    f'  NOTICE: due_dates entry for "{title}" ({local_key}) was '
+                    f"removed — leaving Canvas dates as-is"
+                )
+                del existing["resolved_dates"]
+                manifest_lib.flush(ctx.manifest_path, manifest)
+            continue
+        problems = _announcement_entry_problems(override)
+        if problems:
+            for problem in problems:
+                warn(f"ERROR: {local_key}: {problem}", ctx.errors)
+            continue
+        resolved = _resolved_announcement_dates(override)
+        cached = existing.get("resolved_dates")
+        if not ctx.force_uploads and cached == resolved:
+            if ctx.verbose:
+                print(f"  Skipping (dates unchanged): {local_key}")
+            continue
+        canvas_id = existing["canvas_id"]
+        state = ctx.api.get_announcement_state(ctx.course, canvas_id)
+        if state is None:
+            print(
+                f"  NOTICE: {local_key}: not found on Canvas; its dates were not sent "
+                f"(--force-uploads posts it again)"
+            )
+            continue
+        fields = _announcement_date_fields(override, canvas_id, local_key, ctx.errors)
+        if _is_posted(state["delayed_post_at"]):
+            _hold_posted_date(fields, state["delayed_post_at"], cached, True, local_key)
+        else:
+            _note_posts_now(fields, local_key, ctx.check_only)
+        if fields:
+            print(f"  {'Would update' if ctx.check_only else 'Updating'} dates: {local_key}")
+            ctx.counts.updated += 1
+            result = ctx.api.update_dates(ctx.course, ctype, canvas_id, fields)
+            if result.get("date_warning"):
+                warn(
+                    f"ERROR: {local_key}: Canvas rejected the dates for \"{title}\": "
+                    f"{result['date_warning']}",
+                    ctx.errors,
+                )
+                continue
+        existing["resolved_dates"] = resolved
+        manifest_lib.flush(ctx.manifest_path, manifest)
+
+
 def _apply_due_dates_only(ctx: SyncContext) -> None:
     """Apply due_dates overrides via dates-only API calls for items not already synced this run.
 
@@ -736,6 +958,7 @@ def _apply_due_dates_only(ctx: SyncContext) -> None:
         # KEEP) — the cache must advance or the entry re-triggers forever.
         existing["resolved_dates"] = resolved
         manifest_lib.flush(ctx.manifest_path, manifest)
+    _apply_announcement_dates_only(ctx)
 
 
 def _repair_rubric_associations(ctx: SyncContext) -> None:
@@ -834,6 +1057,15 @@ def _check_due_dates_coverage(
             if resolve_published_if(fm, flags, local_key, quiet=True) is not True:
                 published_if_excluded.add((title, ctype))
 
+    # Announcements can be matched by an entry, but need none.
+    announcements: list[tuple[str, str]] = []
+    for _key, md_path, ctype in iter_announcements(repo_path, matcher):
+        try:
+            fm, _ = parse_frontmatter(md_path.read_text())
+        except Exception:
+            fm = {}
+        announcements.append((fm.get("title", md_path.stem), ctype))
+
     # Check each due_dates entry against all content (virtual entries name no content)
     for entry in due_dates:
         if is_virtual_entry(entry):
@@ -841,8 +1073,8 @@ def _check_due_dates_coverage(
         name = entry.get("name", "")
         entry_type = entry.get("type", "")
         matched = any(
-            title == name and (not entry_type or ctype == entry_type)
-            for title, ctype in all_content
+            title == name and relative_dates.types_match(entry_type, ctype)
+            for title, ctype in (*all_content, *announcements)
         )
         if not matched:
             type_msg = f" (type={entry_type})" if entry_type else ""
@@ -873,8 +1105,7 @@ def find_due_date_override(
     for entry in due_dates:
         if entry.get("name") != title or is_virtual_entry(entry):
             continue
-        entry_type = entry.get("type")
-        if entry_type and entry_type != canvas_type:
+        if not relative_dates.types_match(entry.get("type"), canvas_type):
             continue
         return entry
     return None
@@ -2567,6 +2798,7 @@ def run_sync(
         force_overwrite=force_overwrite,
         verbose=verbose,
         matcher=matcher,
+        announcement_items=announcement_item_names(_settings_dict or {}),
         newer_on_canvas=newer_on_canvas,
         errors=errors,
         due_dates=due_dates,
@@ -2702,7 +2934,8 @@ def _in_use_resources(course) -> dict[ResourceKey, str]:
 def collect_title_items(
     repo_path: Path, config: Config | None = None
 ) -> list[tuple[str | None, str, str]]:
-    """(due_at, title, local_key) for every assignment, discussion and quiz.
+    """(due_at, title, local_key) for every assignment, discussion and quiz, and
+    every announcement with a due_dates entry (listed under its posting date).
 
     The library side of `list-titles`. ``config`` supplies the [course_flags]
     overrides that decide which due_dates ``only_if`` entries apply. The ignore
@@ -2731,6 +2964,13 @@ def collect_title_items(
             or None
         )
         items.append((due_at if due_at else None, title, local_key))
+    for local_key, md_path, ctype in iter_announcements(repo_path, matcher=None):
+        fm, _ = parse_frontmatter(md_path.read_text())
+        title = fm.get("title", md_path.stem)
+        override = find_due_date_override(due_dates, title, ctype)
+        if override is not None:
+            when = override.get("delayed_post_at")
+            items.append((_date_text(when) if when else None, title, local_key))
     return items
 
 
@@ -3400,6 +3640,18 @@ def _upload_announcement(
         for k in capi.ANNOUNCEMENT_SETTABLE_FIELDS
         if k in frontmatter
     }
+    override = find_due_date_override(ctx.due_dates or [], title, relative_dates.ANNOUNCEMENT)
+    if override is not None:  # validated by _announcement_blocked
+        extra.update(_announcement_date_fields(override, canvas_id, local_key, ctx.errors))
+    if canvas_id is not None and "delayed_post_at" in extra:
+        state = ctx.api.get_announcement_state(course, canvas_id)
+        if state is not None and _is_posted(state["delayed_post_at"]):
+            _hold_posted_date(
+                extra, state["delayed_post_at"], (existing or {}).get("resolved_dates"),
+                override is not None, local_key,
+            )
+        elif state is not None:
+            _note_posts_now(extra, local_key, ctx.check_only)
     # Warn (now and in the end-of-run summary) about any frontmatter field that
     # is neither handled here nor a supported Canvas announcement setting, so a
     # typo or an unsupported field is never dropped silently.
@@ -3416,12 +3668,55 @@ def _upload_announcement(
     )
     if not ctx.check_only:
         print(f"  Link: {entry['html_url']}")
+    extra_record: dict[str, Any] = dict(tracking or {})
+    if override is not None:
+        extra_record["resolved_dates"] = _resolved_announcement_dates(override)
     manifest_lib.record(
         manifest, manifest_path, local_key, entry["canvas_id"], "announcement",
-        extra=dict(tracking) if tracking else None,
+        extra=extra_record or None,
     )
     if synced_keys is not None:
         synced_keys.add(local_key)
+
+
+def _announcement_blocked(ctx: SyncContext, title: str, local_key: str) -> bool:
+    """Why a published announcement must not be uploaded; True after saying so.
+
+    Announcements cannot be un-posted, so one that is not on Canvas yet is not
+    created when its scheduled time has passed, or when a relative table
+    schedules it but due_dates has no entry.
+    """
+    override = find_due_date_override(ctx.due_dates or [], title, relative_dates.ANNOUNCEMENT)
+    if override is not None:
+        problems = _announcement_entry_problems(override)
+        if problems:
+            for problem in problems:
+                warn(f"ERROR: {local_key}: {problem}", ctx.errors)
+            print(f"  Skipping upload due to errors: {local_key}")
+            return True
+    elif title not in ctx.announcement_items:
+        return False
+
+    existing = ctx.manifest.get(local_key)
+    canvas_id = existing.get("canvas_id") if existing else None
+    if canvas_id is not None and ctx.api.get_announcement_state(ctx.course, canvas_id) is not None:
+        return False
+    if override is None:
+        warn(
+            f"ERROR: {local_key}: [relative_due_dates] schedules this announcement, but "
+            f"due_dates has no announcement entry for {title!r}. Not posted; run "
+            f"generate-due-dates",
+            ctx.errors,
+        )
+        return True
+    if _aware_datetime(override["delayed_post_at"]) <= datetime.now(timezone.utc):
+        print(
+            f"  WARNING: {local_key}: its posting time "
+            f"({_date_text(override['delayed_post_at'])}) has passed, so it is not posted. "
+            f"To post it, give its due_dates entry a future date"
+        )
+        return True
+    return False
 
 
 def _unposted_announcement_note(md_file: Path, canvas_type: str) -> str:
@@ -3563,6 +3858,11 @@ def _sync_content_file(ctx: SyncContext, md_file: Path) -> None:
                     "    Canvas has no draft state for announcements; set 'published: true' "
                     "to post it (optionally with a 'delayed_post_at' date to schedule it)."
                 )
+        return
+
+    if canvas_type == "announcement" and _announcement_blocked(
+        ctx, frontmatter.get("title", md_file.stem), local_key
+    ):
         return
 
     stub_creator = _make_stub_creator(
@@ -4416,9 +4716,11 @@ def run_targeted_sync(
     check_virtual_due_dates(load_due_dates(repo_path), repo_path, load_ignore_matcher(repo_path))
     _cs_path = repo_path / "course_settings" / "course_settings.toml"
     record_canvas_urls = True
+    _settings_dict: dict[str, Any] = {}
     if _cs_path.exists():
         with _cs_path.open("rb") as _fh:
-            record_canvas_urls = url_comments.load_setting(tomllib.load(_fh))
+            _settings_dict = tomllib.load(_fh)
+            record_canvas_urls = url_comments.load_setting(_settings_dict)
     api, course, manifest, manifest_path = _setup_mode(config, repo_path, mode)
     check_only = mode != "real"
     snippets_dir = repo_path / "snippets"
@@ -4465,6 +4767,7 @@ def run_targeted_sync(
         flags=course_flags,
         pinned=pinned,
         matcher=matcher,
+        announcement_items=announcement_item_names(_settings_dict),
         assignment_group_ids=assignment_group_ids,
         rubric_ids=rubric_ids,
         unpublishable_items=unpublishable_items,

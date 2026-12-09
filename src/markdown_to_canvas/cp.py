@@ -590,8 +590,10 @@ def _dest_titles(dest: Path) -> dict[tuple[str, str], list[str]]:
     return titles
 
 
-def _relative_names(settings: dict[str, Any]) -> set[str]:
-    """Item names of every relative table, except virtual items (they name no content)."""
+def _relative_names(settings: dict[str, Any], announcements: bool = False) -> set[str]:
+    """Item names of every relative table, except virtual items (they name no content).
+
+    ``announcements`` selects the announcement items instead of the others."""
     names: set[str] = set()
     section = settings.get("relative_due_dates")
     tables = section.get("tables", {}) if isinstance(section, dict) else {}
@@ -603,6 +605,7 @@ def _relative_names(settings: dict[str, Any]) -> set[str]:
             if (
                 isinstance(item, dict) and isinstance(item.get("name"), str)
                 and item.get("virtual") is not True
+                and (item.get("type") == "announcement") == announcements
             ):
                 names.add(item["name"].strip())
     return names
@@ -617,7 +620,11 @@ def _plan_warnings(planner: _Planner) -> None:
     }
     dest_flags = _dest_flags(planner.dest)
     src_due_dates = [e for e in load_due_dates(planner.src, src_settings) if isinstance(e, dict)]
-    due_names = {e.get("name") for e in src_due_dates}
+    due_names = {e.get("name") for e in src_due_dates if e.get("type") != "announcement"}
+    announcement_due_names = {
+        e.get("name") for e in src_due_dates if e.get("type") == "announcement"
+    }
+    announcement_relative_names = _relative_names(src_settings, announcements=True)
     # Names whose entry holds checkpointed-discussion dates (checkpoints.ENTRY_KEYS).
     checkpoint_names = {
         e.get("name") for e in src_due_dates if any(k in e for k in checkpoints_lib.ENTRY_KEYS)
@@ -682,6 +689,17 @@ def _plan_warnings(planner: _Planner) -> None:
                         f"{rel}: {which} for '{title}' live in the source's "
                         f"course_settings.toml ({' and '.join(where)}) and were not copied"
                     )
+            if top == "announcements":
+                where = []
+                if title in announcement_due_names:
+                    where.append("due_dates")
+                if title in announcement_relative_names:
+                    where.append("relative_due_dates")
+                if where:
+                    plan.warnings.append(
+                        f"{rel}: dates for '{title}' live in the source's "
+                        f"course_settings.toml ({' and '.join(where)}) and were not copied"
+                    )
             others = [o for o in dest_titles.get((ctype, title), []) if o != rel]
             if others:
                 plan.warnings.append(
@@ -726,6 +744,7 @@ def _warn_unresolvable_placeholders(
             seen.add(key)
             if not any(
                 e.get("name") == ph.item
+                and e.get("type") != "announcement"
                 and (
                     ph.type is None
                     or (not is_virtual_entry(e) and (not e.get("type") or e.get("type") == ph.type))

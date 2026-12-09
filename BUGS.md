@@ -54,6 +54,17 @@ with an explicit offset (either `Z`, or converted to the course's
 `default_time_zone` from `course_settings.xml` with that zone's offset), and add
 a migration note for repos imported before the fix.
 
+## `update` does not detect Canvas edits to announcements
+
+`_canvas_is_newer` compares the Canvas object's `updated_at`. A discussion topic
+response has no `updated_at` (measured on announcements, sandbox course
+2758791, 2026-12-08), so `get_canvas_updated_at` returns None and `update`
+overwrites an announcement that was edited in Canvas. Discussions use the same
+API call and are probably affected too; not measured.
+
+Likely fix: find another field or endpoint that records an edit, or warn that
+the check is not possible for these types.
+
 ## `publish` with a group key writes every course to the same directory
 
 `publish` accepts a course registry group key (for example `publish 101`, where

@@ -51,6 +51,7 @@ _READS = {
     "get_group_category_ids",
     "get_module_ids_by_name",
     "get_discussion_checkpoint_state",
+    "get_announcement_state",
     "discussion_checkpoints_enabled",
 }
 

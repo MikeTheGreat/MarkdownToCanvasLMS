@@ -1,5 +1,5 @@
 [_repo_format]
-format_version = 16
+format_version = 17
 
 [_canvas_course]
 canvas_type = "course_identity"
@@ -11,7 +11,7 @@ recorded_at = "2026-10-03T17:48:06.042754+00:00"
 ["course_settings/course_settings.toml"]
 canvas_id = 0
 canvas_type = "course_settings"
-last_synced = "2026-11-03T04:31:35.301570+00:00"
+last_synced = "2026-12-09T04:32:05.124481+00:00"
 
 ["course_settings/course_settings.toml".section_hashes]
 grading_standards = "43d9bcb84acb9bbb"
@@ -26,7 +26,7 @@ front_page = "43d9bcb84acb9bbb"
 ["assignments/lab-1.md"]
 canvas_id = 42323567
 canvas_type = "assignment"
-last_synced = "2026-10-03T17:48:07.859249+00:00"
+last_synced = "2026-12-09T04:31:38.328710+00:00"
 
 ["assignments/lab-1.md".resolved_dates]
 unlock_at = "2026-10-01T23:59:00-07:00"
@@ -36,7 +36,7 @@ lock_at = "2026-10-13T23:59:00-07:00"
 ["assignments/problem-set-1.md"]
 canvas_id = 42323568
 canvas_type = "assignment"
-last_synced = "2026-10-03T17:48:08.453564+00:00"
+last_synced = "2026-12-09T04:31:39.763955+00:00"
 
 ["assignments/problem-set-1.md".resolved_dates]
 unlock_at = "NONE"
@@ -46,7 +46,7 @@ lock_at = "2026-09-30T23:59:00-07:00"
 ["assignments/problem-set-2.md"]
 canvas_id = 42323569
 canvas_type = "assignment"
-last_synced = "2026-10-03T17:48:09.017201+00:00"
+last_synced = "2026-12-09T04:31:40.800945+00:00"
 
 ["assignments/problem-set-2.md".resolved_dates]
 unlock_at = "NONE"
@@ -56,7 +56,7 @@ lock_at = "2026-10-12T23:59:00-07:00"
 ["assignments/problem-set-3.md"]
 canvas_id = 42323570
 canvas_type = "assignment"
-last_synced = "2026-10-03T17:48:09.794086+00:00"
+last_synced = "2026-12-09T04:31:42.289330+00:00"
 
 ["assignments/problem-set-3.md".resolved_dates]
 unlock_at = "2026-09-28T23:59:00-07:00"
@@ -66,7 +66,7 @@ lock_at = "2026-10-14T23:59:00-07:00"
 ["assignments/problem-set-4.md"]
 canvas_id = 42323571
 canvas_type = "assignment"
-last_synced = "2026-10-03T17:48:10.396455+00:00"
+last_synced = "2026-12-09T04:31:43.397338+00:00"
 
 ["assignments/problem-set-4.md".resolved_dates]
 unlock_at = "2026-10-07T00:00:00-07:00"
@@ -76,7 +76,7 @@ lock_at = "2026-10-21T23:59:00-07:00"
 ["discussions/week-1-discussion.md"]
 canvas_id = 21873380
 canvas_type = "discussion"
-last_synced = "2026-11-03T04:30:11.816570+00:00"
+last_synced = "2026-12-09T04:31:49.063615+00:00"
 
 [["discussions/week-1-discussion.md".dates_used]]
 item = "Week 1 Discussion"
@@ -100,10 +100,10 @@ lock_at = "2026-10-05T23:59:00-07:00"
 ["quizzes/quiz-1/quiz-1.md"]
 canvas_id = 11028866
 canvas_type = "quiz"
-last_synced = "2026-10-03T17:48:14.466301+00:00"
+last_synced = "2026-12-09T04:31:53.809360+00:00"
 
 ["quizzes/quiz-1/quiz-1.md".canvas_question_ids]
-"questions/what-is-2-plus-2.md" = 207041643
+"questions/what-is-2-plus-2.md" = 208938303
 
 ["quizzes/quiz-1/quiz-1.md".resolved_dates]
 unlock_at = "NONE"
@@ -113,7 +113,7 @@ lock_at = "2026-10-19T23:59:00-07:00"
 ["assignments/problem-set-5.md"]
 canvas_id = 42323590
 canvas_type = "assignment"
-last_synced = "2026-10-03T18:07:19.917683+00:00"
+last_synced = "2026-12-09T04:31:44.473227+00:00"
 
 ["assignments/problem-set-5.md".resolved_dates]
 unlock_at = "2026-10-14T17:00:00-07:00"
@@ -123,7 +123,7 @@ lock_at = "2026-10-28T17:00:00-07:00"
 ["pages/week-1-homepage.md"]
 canvas_id = 42494571
 canvas_type = "page"
-last_synced = "2026-11-03T04:30:13.017585+00:00"
+last_synced = "2026-12-09T04:31:50.106382+00:00"
 canvas_url = "week-1-homepage"
 
 [["pages/week-1-homepage.md".dates_used]]
@@ -136,10 +136,10 @@ text = "Monday, October 12 by 11:59 PM"
 ["modules/week-1.md"]
 canvas_id = 11724188
 canvas_type = "module"
-last_synced = "2026-11-03T04:30:17.114165+00:00"
+last_synced = "2026-12-09T04:31:57.627433+00:00"
 
 ["modules/week-1.md".canvas_item_ids]
-"pages/week-1-homepage.md" = 109534838
+"pages/week-1-homepage.md" = 110254219
 
 ["course_settings/rubrics.toml"]
 canvas_id = 0
@@ -152,7 +152,7 @@ last_synced = "2026-11-03T04:30:05.833560+00:00"
 ["discussions/checkpoint-forum.md"]
 canvas_id = 21955064
 canvas_type = "discussion"
-last_synced = "2026-11-03T04:31:38.698470+00:00"
+last_synced = "2026-12-09T04:31:47.008894+00:00"
 
 [["discussions/checkpoint-forum.md".dates_used]]
 item = "Checkpoint Forum"
@@ -166,3 +166,17 @@ unlock_at = "2026-11-09T00:00:00-08:00"
 reply_to_topic_due_at = "2026-11-11T23:59:00-08:00"
 reply_to_others_due_at = "2026-11-13T23:59:00-08:00"
 lock_at = "2026-11-16T23:59:00-08:00"
+
+["course_settings/syllabus.md"]
+canvas_id = 2758791
+canvas_type = "syllabus"
+last_synced = "2026-12-09T04:31:36.729033+00:00"
+
+["announcements/final-week-reminder.md"]
+canvas_id = 22086563
+canvas_type = "announcement"
+last_synced = "2026-12-09T04:32:13.764567+00:00"
+
+["announcements/final-week-reminder.md".resolved_dates]
+delayed_post_at = "2026-12-11T08:00:00-08:00"
+lock_at = "NONE"

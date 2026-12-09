@@ -212,6 +212,9 @@ class DryRunCanvas:
     def remove_discussion_checkpoints(self, course, topic_id, points_possible) -> None:
         return None
 
+    def get_announcement_state(self, course, canvas_id) -> dict[str, Any] | None:
+        return None
+
     def create_or_update_announcement(
         self, course, canvas_id, title, body, **kwargs
     ) -> dict[str, Any]:
@@ -369,6 +372,11 @@ class NoopCanvas(DryRunCanvas):
         if self._is_fake(identifier):
             return None
         return capi.get_canvas_updated_at(course, canvas_type, identifier)
+
+    def get_announcement_state(self, course, canvas_id):
+        if self._is_fake(canvas_id):
+            return None
+        return capi.get_announcement_state(course, canvas_id)
 
     def get_orphan_item(self, course, canvas_type, entry):
         return capi.get_orphan_item(course, canvas_type, entry)

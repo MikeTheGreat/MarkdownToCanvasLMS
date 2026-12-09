@@ -2066,6 +2066,8 @@ days_of_week = ["Mon", "Wed"]
 lock_relative_default = "+7 CALENDAR_DAY"
 default_unlock_time = "00:00"   # time of day for unlock/lock dates (an explicit
 default_lock_time = "23:59"     # due time or ABS_TIME wins)
+# When announcements post (see "Scheduling announcements from the term dates"):
+# default_post_time = "08:00"
 # Dates in due_dates on or before this are not rescheduled ("" = no cutoff):
 # dont_reschedule_dates_before = "YYYY-MM-DD"
 
@@ -2944,10 +2946,76 @@ whether the announcement is sent to Canvas *at all*:
   staged in your repo. Its `Processing:` line in the output ends with
   `(skipped because published: false)`. This lets you keep a set of announcements
   ready and release each one when the time is right (e.g. the midterm reminder).
-* `published: true` → **posted now** (or scheduled, if you set `delayed_post_at`).
+* `published: true` → **posted now** (or scheduled, if you set `delayed_post_at`
+  or [schedule it from the term dates](#scheduling-announcements-from-the-term-dates)).
 
 To release a staged announcement, change its `published` to `true` and run
 `update`. Announcements cannot be graded, so grading/due-date fields do not apply.
+
+#### Scheduling announcements from the term dates
+
+To prepare reminders before the term starts, give the announcement a posting
+date relative to the term, not a fixed `delayed_post_at`. Add an item with
+`type = "announcement"` to a table of
+[`[relative_due_dates]`](#the-relative_due_dates-section):
+
+```toml
+[relative_due_dates]
+default_post_time = "08:00"     # optional; a table may set it too
+
+[relative_due_dates.tables.default]
+items = [
+    { name = "Midterm", type = "quiz", relative_to = { type = "START_OF_QUARTER" }, offsets = ["+40 CALENDAR_DAY"] },
+    { name = "Midterm Reminder", type = "announcement",
+      relative_to = { type = "ASSIGNMENT", assignment_name = "Midterm" },
+      offsets = ["-7 CALENDAR_DAY"], lock_offset = "+10 CALENDAR_DAY" },
+]
+```
+
+Then run `generate-due-dates`, which writes this `due_dates` entry, and then
+`update`, which sends it to Canvas:
+
+```toml
+{ name = "Midterm Reminder", type = "announcement", delayed_post_at = "2026-11-02T08:00:00-08:00", lock_at = "2026-11-12T08:00:00-08:00" }
+```
+
+Rules for the item:
+
+* `type = "announcement"` is required. An item or entry without it never
+  matches an announcement. An announcement may have the same title as a quiz or
+  assignment; `relative_to` that names the title counts from the quiz or
+  assignment.
+* The posting time is the item's `ABS_TIME` offset, else `default_post_time`,
+  else the term file's `default_due_time`.
+* A posting date before `first_day` is allowed (a welcome message). One after
+  `last_day` is an error.
+* `lock_offset` is optional and counts from the posting date. Without it,
+  `lock_at` is `KEEP`. `lock_relative_default` and
+  `clamp_lock_at_to_last_day_of_term` do not apply.
+* `unlock_offset`, `virtual`, `reply_to_topic_offsets` and `NO_DUE_DATE` are not
+  allowed.
+
+Rules for the entry and for `update`:
+
+* `delayed_post_at` must be a date with a UTC offset. `lock_at` also accepts
+  `NONE`, `KEEP` and `CREATE_NONE_THEN_KEEP`.
+* The entry overrides `delayed_post_at` and `lock_at` in the frontmatter.
+  `published: false` still means "not sent".
+* A changed entry is sent even when the file did not change.
+* An announcement that is not on Canvas yet is **not posted** when its posting
+  time has passed. `update` prints a warning on every run. To post it, give the
+  entry a future date; to silence the warning, set `published: false`.
+* An announcement that is not on Canvas yet is **not posted** when a relative
+  table has an item for it but `due_dates` has no entry. `update` reports an
+  error: run `generate-due-dates`.
+* A **posted** announcement never gets a new posting date (Canvas would hide it
+  from students again). `update` prints a notice instead. This also applies to a
+  `delayed_post_at` in the frontmatter.
+* A **scheduled** announcement that gets a passed date is posted at once.
+  `update` prints a notice; check with `update --noop` first.
+
+Date placeholders ignore announcement entries. `cp` does not copy them, and
+warns you.
 
 Other content can link to an announcement. If the announcement hasn't been posted
 yet, the link has nothing on Canvas to point to, so `update` uploads the linking
@@ -4038,6 +4106,12 @@ every manifest records version 16. The version changes because an older tool
 would upload a discussion that has a `checkpoints` block as a plain graded
 discussion with no due date.
 
+Migration 16 to 17 goes with
+[scheduled announcements](#scheduling-announcements-from-the-term-dates). It
+adds a commented-out `default_post_time` line to `[relative_due_dates]`, and
+every manifest records version 17. The version changes because an older tool
+rejects `type = "announcement"` and the new key.
+
 `upgrade` also checks that `tab_configuration` is a top-level key. The tool
 only reads it there, so when it is nested under a section
 (`[default_post_policy]`, for example) `upgrade` moves it to the top level,
@@ -4144,7 +4218,8 @@ Exit code 0 means all sampled fragments were found. Exit code 1 means at least o
 
 ## Listing content titles (`list-titles`)
 
-The `list-titles` subcommand prints every assignment, discussion, and quiz in
+The `list-titles` subcommand prints every assignment, discussion, and quiz (and
+every announcement that has a `due_dates` entry, under its posting date) in
 the repo along with its due date (if any) and file path. Items are sorted by
 due date (earliest first); items without a due date are listed last,
 alphabetically by title.

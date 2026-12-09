@@ -42,3 +42,7 @@ Load the token before running the tool, from the project root:
   check the syllabus URL. `update` writes a `# URL for <key>:` line into
   every tracked Markdown file when the course has a registry key. Check
   that each written URL opens the right item.
+- Scheduled announcements (2026-12-08): announcements/final-week-reminder.md
+  posts on a fixed date (change it to a future date to re-test);
+  announcements/quiz-1-reminder.md has a passed date, so `update` must skip it
+  with a warning.

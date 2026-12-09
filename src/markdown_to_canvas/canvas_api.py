@@ -1185,6 +1185,9 @@ def update_dates(
         elif canvas_type == "discussion":
             obj = course.get_discussion_topic(canvas_id)
             obj.update(assignment=date_fields)
+        elif canvas_type == "announcement":
+            obj = course.get_discussion_topic(canvas_id)
+            obj.update(**date_fields)
         elif canvas_type == "quiz":
             obj = course.get_quiz(canvas_id)
             obj.edit(quiz=date_fields)
@@ -1195,6 +1198,15 @@ def update_dates(
         if "availability dates" not in str(exc) and "due_at" not in str(exc):
             raise
         return {"date_warning": str(exc), "html_url": getattr(obj, "html_url", None)}
+
+
+def get_announcement_state(course, canvas_id: int) -> dict[str, Any] | None:
+    """``{"delayed_post_at": str | None}`` of an announcement, None if it was deleted."""
+    try:
+        topic = course.get_discussion_topic(canvas_id)
+    except ResourceDoesNotExist:
+        return None
+    return {"delayed_post_at": getattr(topic, "delayed_post_at", None)}
 
 
 def _strip_top_level_dates(kwargs: dict[str, Any]) -> dict[str, Any]:

@@ -16,8 +16,7 @@ described in the `course-registry` capability), and the options `--table NAME`,
 `--noop`, `--yes`/`-y` and `--verbose`/`-v`. The term comes first and the course second. It SHALL
 compute the dates of every item of the selected table (see the
 `relative-due-dates` capability) and write them to the
-top-level `due_dates` array of `course_settings/course_settings.toml`. For an
-ordinary (not virtual) item: an
+top-level `due_dates` array of `course_settings/course_settings.toml`. An announcement item is written as described in the `scheduled-announcements` capability. For any other ordinary (not virtual) item: an
 existing ordinary entry with the same `name` (and the same `type` when both give one)
 gets its `due_at`, `unlock_at` and `lock_at` set, except for fields kept by
 `dont_reschedule_dates_before` (see "Dates at or before the cutoff are not
@@ -175,6 +174,10 @@ entry whose item was removed from the table), SHALL NOT be changed or removed;
 they SHALL be listed in a notice as entries not produced by the selected table.
 A virtual entry whose name is a virtual item of the selected table is produced
 by it and SHALL NOT be listed in that notice.
+An announcement item SHALL be matched against announcements only, and is reported
+as in (a) when it matches none. An announcement with no item SHALL NOT be
+reported as in (b).
+
 Warnings SHALL NOT change the exit status.
 
 #### Scenario: Item matches nothing

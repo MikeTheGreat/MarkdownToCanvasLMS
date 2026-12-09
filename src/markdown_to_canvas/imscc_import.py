@@ -17,7 +17,9 @@ import tomlkit
 
 from . import checkpoints as checkpoints_lib
 from . import date_placeholders, toml_write
-from .relative_dates import CLAMP_HELP, CUTOFF_HELP, DEFAULT_TIMES, DEFAULT_TIMES_HELP
+from .relative_dates import (
+    CLAMP_HELP, CUTOFF_HELP, DEFAULT_TIMES, DEFAULT_TIMES_HELP, POST_TIME_HELP,
+)
 from .canvas_api import NUMERIC_TAB_IDS, TOOL_TAB_PREFIX
 from .convert import COURSE_REFERENCE_COMMENT, apply_outside_fences
 from .markdown_cleanup import filter_pandoc_attrs, keep_id_and_style, repair_prose
@@ -2791,6 +2793,8 @@ _RELATIVE_DUE_DATES_HELP = """\
 #
 """ + CLAMP_HELP + """\
 #
+""" + POST_TIME_HELP + """\
+#
 # Offsets: "+N CALENDAR_DAY", "-N CALENDAR_DAY", "+N CLASS_DAY", "-N CLASS_DAY",
 #   "Fri NEAREST_CALENDAR_DAY" (any weekday), "23:59 ABS_TIME" (any HH:MM).
 #
@@ -2805,6 +2809,17 @@ _RELATIVE_DUE_DATES_HELP = """\
 #     offsets = ["+1 CLASS_DAY", "23:59 ABS_TIME"],
 #     unlock_offset = "NONE",                           # optional: an offset, a list, or "NONE"
 #     lock_offset = "+7 CALENDAR_DAY" }                 # optional
+#
+# An item with type = "announcement" (the type is required) schedules when the
+# announcement of that title posts. offsets give the posting date, which may be
+# before first_day. lock_offset is optional and counts from the posting date
+# (lock_relative_default does not apply). No unlock_offset, virtual or
+# NO_DUE_DATE. It may share its name with a graded item:
+#   { name = "Midterm Reminder", type = "announcement",
+#     relative_to = { type = "ASSIGNMENT", assignment_name = "Midterm" },
+#     offsets = ["-7 CALENDAR_DAY"] }
+# It is written to due_dates as { name, type = "announcement", delayed_post_at,
+# lock_at }.
 #
 # An item with virtual = true names a date instead of content, for other items
 # to be relative to. Its date is computed (and must fall in the term) and

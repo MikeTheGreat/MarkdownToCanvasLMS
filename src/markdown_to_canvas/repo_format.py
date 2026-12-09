@@ -28,13 +28,13 @@ from . import manifest as manifest_lib
 from . import toml_write
 from .relative_dates import (
     CLAMP_HELP, CLAMP_KEY, CUTOFF_HELP, CUTOFF_KEY, DEFAULT_TIMES, DEFAULT_TIMES_HELP, HASH_KEY,
-    section_has_items,
+    POST_TIME_HELP, section_has_items,
 )
 
 #: The format version this tool reads and writes. Increase it (and add a
 #: migration to MIGRATIONS) whenever a change makes the tool read an existing
 #: repo file differently. See CLAUDE.md.
-FORMAT_VERSION = 16
+FORMAT_VERSION = 17
 
 SETTINGS_RELPATH = Path("course_settings") / "course_settings.toml"
 
@@ -838,19 +838,28 @@ def _migrate_12_to_13(state: UpgradeState) -> list[str]:
     directly under the section header, text-level like migration 8 -> 9, and
     the parsed TOML must come out unchanged.
     """
+    lines = _add_commented_setting(state, 13, CLAMP_KEY, CLAMP_HELP)
+    for manifest_path in state.manifests:
+        lines.append(f"Record format version 13 in {manifest_path.name}")
+    return lines
+
+
+def _add_commented_setting(state: UpgradeState, version: int, key: str, help_text: str) -> list[str]:
+    """Add ``help_text`` (comments only) under the [relative_due_dates] header
+    of a repo older than ``version``, unless the section already mentions ``key``."""
     lines: list[str] = []
-    if settings_path(state.repo).exists() and read_repo_version(state.repo) < 13:
+    if settings_path(state.repo).exists() and read_repo_version(state.repo) < version:
         text = tomlkit.dumps(state.settings_doc)
         body = _relative_section_body(text)
         if body is None:
             lines.append(
                 f"NOTICE: {SETTINGS_RELPATH.name} has no [{RELATIVE_DUE_DATES_KEY}] section; "
-                f"{CLAMP_KEY} was not added"
+                f"{key} was not added"
             )
-        elif CLAMP_KEY in body:
-            lines.append(f"[{RELATIVE_DUE_DATES_KEY}] already mentions {CLAMP_KEY}; left as it is")
+        elif key in body:
+            lines.append(f"[{RELATIVE_DUE_DATES_KEY}] already mentions {key}; left as it is")
         else:
-            new_text, header_added = _insert_in_relative_section(text, CLAMP_HELP + "\n")
+            new_text, header_added = _insert_in_relative_section(text, help_text + "\n")
             try:
                 same = tomllib.loads(new_text) == tomllib.loads(text)
             except tomllib.TOMLDecodeError:
@@ -859,16 +868,12 @@ def _migrate_12_to_13(state: UpgradeState) -> list[str]:
                 state.settings_doc = tomlkit.parse(new_text)
                 if header_added:
                     lines.append(f"Add a [{RELATIVE_DUE_DATES_KEY}] header")
-                lines.append(
-                    f"Add a commented-out {CLAMP_KEY} line to [{RELATIVE_DUE_DATES_KEY}]"
-                )
+                lines.append(f"Add a commented-out {key} line to [{RELATIVE_DUE_DATES_KEY}]")
             else:
                 lines.append(
-                    f"NOTICE: could not add {CLAMP_KEY} to [{RELATIVE_DUE_DATES_KEY}] "
+                    f"NOTICE: could not add {key} to [{RELATIVE_DUE_DATES_KEY}] "
                     f"(unusual layout); left unchanged"
                 )
-    for manifest_path in state.manifests:
-        lines.append(f"Record format version 13 in {manifest_path.name}")
     return lines
 
 
@@ -959,6 +964,19 @@ def _migrate_15_to_16(state: UpgradeState) -> list[str]:
     ]
 
 
+def _migrate_16_to_17(state: UpgradeState) -> list[str]:
+    """Format 17 adds scheduled announcements; stamp the manifests.
+
+    Adds a commented-out ``default_post_time`` line to [relative_due_dates].
+    The version changes because an older tool rejects ``type = "announcement"``
+    and that key.
+    """
+    lines = _add_commented_setting(state, 17, "default_post_time", POST_TIME_HELP)
+    for manifest_path in state.manifests:
+        lines.append(f"Record format version 17 in {manifest_path.name}")
+    return lines
+
+
 #: Ordered migrations, keyed by the version they migrate *from*.
 MIGRATIONS: dict[int, Migration] = {
     0: _migrate_0_to_1,
@@ -977,6 +995,7 @@ MIGRATIONS: dict[int, Migration] = {
     13: _migrate_13_to_14,
     14: _migrate_14_to_15,
     15: _migrate_15_to_16,
+    16: _migrate_16_to_17,
 }
 
 

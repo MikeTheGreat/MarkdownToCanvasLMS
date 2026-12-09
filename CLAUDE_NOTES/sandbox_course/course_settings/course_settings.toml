@@ -1,5 +1,5 @@
-format_version = 16
-upgraded_by = ["0.2.1.dev3+gcb162d079.d20260920 on 2026-10-05: 9 -> 10", "0.2.1.dev3+gcb162d079.d20260920 on 2026-11-02: 10 -> 16"]
+format_version = 17
+upgraded_by = ["0.2.1.dev3+gcb162d079.d20260920 on 2026-10-05: 9 -> 10", "0.2.1.dev3+gcb162d079.d20260920 on 2026-11-02: 10 -> 16", "0.2.1.dev3+gcb162d079.d20260920 on 2026-12-08: 16 -> 17"]
 
 # Date format (strftime) for [text]{.replace_date_with} placeholders that give no format=
 replace_date_with_format = "%A, %B %-d by %-I:%M %p"
@@ -16,8 +16,15 @@ due_dates = [
     {name = "Quiz 1", type = "quiz", unlock_at = "NONE", due_at = "2026-10-12T23:59:00-07:00", lock_at = "2026-10-19T23:59:00-07:00"},
     {name = "Checkpoint Forum", type = "discussion", unlock_at = "2026-11-09T00:00:00-08:00", reply_to_topic_due_at = "2026-11-11T23:59:00-08:00", reply_to_others_due_at = "2026-11-13T23:59:00-08:00", lock_at = "2026-11-16T23:59:00-08:00"},
     {name = "Problem Set 5", unlock_at = "2026-10-14T17:00:00-07:00", due_at = "2026-10-21T17:00:00-07:00", lock_at = "2026-10-28T17:00:00-07:00"},
+    {name = "Quiz 1 Reminder", type = "announcement", delayed_post_at = "2026-10-05T23:59:00-07:00", lock_at = "KEEP"},
+    {name = "Final Week Reminder", type = "announcement", delayed_post_at = "2026-12-11T08:00:00-08:00", lock_at = "NONE"},
 ]
 [relative_due_dates]
+# Time of day an announcement posts, for items with type = "announcement" whose
+# offsets set no ABS_TIME. Without it: the term file's default_due_time. A table
+# may set it too.
+# default_post_time = "08:00"
+
 # When true, `generate-due-dates` sets every lock date after the term file's
 # last_day, and every lock rule of "NONE", to last_day at 23:59 (term time zone).
 # Items with no lock rule are left as they are. A table may set it too.
@@ -40,4 +47,6 @@ items = [
     { name = "Lab 1", relative_to = { type = "ABSOLUTE_DATE", date = "2026-09-29" }, unlock_offset = "-5 CALENDAR_DAY" },
     { name = "Week 1 Discussion", type = "discussion", relative_to = { type = "START_OF_QUARTER" }, offsets = ["+2 CLASS_DAY"] },
     { name = "Quiz 1", type = "quiz", relative_to = { type = "START_OF_QUARTER" }, offsets = ["+5 CLASS_DAY"] },
+    { name = "Quiz 1 Reminder", type = "announcement", relative_to = { type = "ASSIGNMENT", assignment_name = "Quiz 1" }, offsets = ["-7 CALENDAR_DAY"] },
+    { name = "Final Week Reminder", type = "announcement", relative_to = { type = "ABSOLUTE_DATE", date = "2026-12-10" }, lock_offset = "+1 CALENDAR_DAY" },
 ]
